@@ -159,7 +159,6 @@ async function load() {
   const t0 = performance.now();
   state.data = await window.pywebview.api.get_summary(state.days, state.provider);
   if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
-  state.modelData = state.model ? await window.pywebview.api.get_summary(state.days, state.provider, state.model) : null;
   const t1 = performance.now();
   render();
   window.pywebview.api.mark(`load days=${state.days}: call ${(t1 - t0).toFixed(0)}ms, render ${(performance.now() - t1).toFixed(0)}ms`);
@@ -181,8 +180,6 @@ function render() {
   });
   $("clearFilter").style.display = state.provider ? "inline" : "none";
 
-  const shown = d.providers.map(p => p.id);
-  $("legend").innerHTML = shown.length > 1 && !state.model ? shown.map(p => `<span><i style="background:${COLORS[p]}"></i>${NAMES[p]}</span>`).join("") : "";
   renderChart();
 
   const t = d.totals;
@@ -214,8 +211,8 @@ function renderTable() {
   if (state.mode === "model") {
     $("table").innerHTML = `<tr><th>#</th><th>Model</th><th class="r">Cost</th><th class="r">Share</th><th class="r">Tokens</th></tr>` +
       d.models.map((m, i) => `<tr class="clickable ${m.model === state.model ? "selected" : ""}" data-model="${esc(m.model)}" title="Show only ${esc(m.model)} in the chart"><td class="idx">${i + 1}</td>
-        <td><span class="sw" style="background:${COLORS[m.provider]}"></span>${esc(m.model)}
-          <span class="share" style="width:${Math.max(2, m.share * 100)}%;background:${COLORS[m.provider]}"></span></td>
+        <td><span class="sw" style="background:${modelColor(m.model, m.provider)}"></span>${esc(m.model)}
+          <span class="share" style="width:${Math.max(2, m.share * 100)}%;background:${modelColor(m.model, m.provider)}"></span></td>
         <td class="r num">${usd(m.cost)}</td><td class="r num muted">${pct(m.share)}</td><td class="r num muted">${tok(m.tokens)}</td></tr>`).join("");
   } else {
     const cols = d.providers.filter(p => p.tokens).map(p => p.id);
@@ -232,38 +229,74 @@ function niceMax(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
+// Each provider's models get shades of its hue, ranked by all-time cost so a model keeps
+// its color across periods: the top four get distinct shades, the rest share a muted one.
+const SHADES = {  // ordered so neighbours in a stack contrast
+  claude:      ["#e76624", "#fbc49c", "#9c4216", "#f5935a"],
+  codex:       ["#f2f2f2", "#8c8c8c", "#c9c9c9", "#5e5e5e"],
+  antigravity: ["#9887ef", "#d2cafa", "#6a55d6", "#b3a6f5"],
+  cursor:      ["#00a888", "#86e2ce", "#00705a", "#3fc4a6"],
+};
+const OTHER_SHADE = { claude: "#5c2f1a", codex: "#3a3a3a", antigravity: "#3d3566", cursor: "#0e4a3d" };
+const shadeIndex = (model, provider) => (state.data?.ranks?.[provider] || []).indexOf(model);
+function modelColor(model, provider) {
+  const i = shadeIndex(model, provider);
+  return i >= 0 && i < 4 ? SHADES[provider][i] : (OTHER_SHADE[provider] || "#3a3a3a");
+}
+
+function chartSeries() {
+  const d = state.data;
+  if (state.model) {
+    const m = d.models.find(x => x.model === state.model);
+    return [{ name: state.model, color: modelColor(state.model, m?.provider), val: p => p.m?.[state.model] || 0 }];
+  }
+  if (state.provider) {  // one provider: stack its models in their shades
+    const ms = d.models.filter(m => m.provider === state.provider);
+    const ranked = i => (i = shadeIndex(i.model, i.provider)) >= 0 && i < 4;
+    const top = ms.filter(ranked).sort((x, y) => shadeIndex(x.model, x.provider) - shadeIndex(y.model, y.provider));
+    const rest = new Set(ms.filter(m => !ranked(m)).map(m => m.model));
+    const out = top.map(m => ({ name: m.model, color: modelColor(m.model, m.provider), val: p => p.m?.[m.model] || 0 }));
+    if (rest.size) out.push({ name: "Other models", color: OTHER_SHADE[state.provider],
+      val: p => Object.entries(p.m || {}).reduce((a, [k, v]) => a + (rest.has(k) ? v : 0), 0) });
+    return out;
+  }
+  return d.providers.map(p => ({ name: p.name, color: COLORS[p.id], val: x => x[p.id] || 0 }));
+}
+
 function renderChart() {
   const host = $("chart"), tip = $("tip");
   host.querySelectorAll("svg, .empty").forEach(n => n.remove());
-  const src = state.modelData || state.data;
-  const provs = src.providers.filter(p => !state.model || p.tokens).map(p => p.id);
-  let pts = src.daily;
-  const m = state.model && state.data.models.find(x => x.model === state.model);
+  const series = chartSeries();
+  const sel = state.model && state.data.models.find(x => x.model === state.model);
   $("modelChip").innerHTML = state.model
-    ? `<span class="chip"><span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${COLORS[m ? m.provider : provs[0]]}"></span>${esc(state.model)} · ${usd(m ? m.cost : 0)}<button id="clearModel" title="Show all models (Esc)" aria-label="Show all models">×</button></span>`
+    ? `<span class="chip"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${series[0].color}"></span>${esc(state.model)} · ${usd(sel ? sel.cost : 0)}<button id="clearModel" title="Show all models (Esc)" aria-label="Show all models">×</button></span>`
     : "";
   if (state.model) $("clearModel").onclick = () => selectModel(null);
+  $("legend").innerHTML = series.length > 1
+    ? series.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("") : "";
+
+  let pts = state.data.daily.map(p => ({ day: p.day, v: series.map(x => x.val(p)) }));
   const weekly = pts.length > 120;
   $("chartTitle").textContent = weekly ? "Weekly cost" : "Daily cost";
   if (weekly) {  // fold days into weeks so bars stay readable
     const out = [];
     for (let i = 0; i < pts.length; i += 7) {
-      const chunk = pts.slice(i, i + 7), o = { day: chunk[0].day, end: chunk.at(-1).day };
-      provs.forEach(p => o[p] = chunk.reduce((a, c) => a + (c[p] || 0), 0));
-      out.push(o);
+      const chunk = pts.slice(i, i + 7);
+      out.push({ day: chunk[0].day, end: chunk.at(-1).day, v: series.map((_, j) => chunk.reduce((a, c) => a + c.v[j], 0)) });
     }
     pts = out;
   }
-  if (!pts.length || !state.data.total) {
+  const sum = p => p.v.reduce((a, b) => a + b, 0);
+  if (!pts.length || !pts.some(p => sum(p) > 0)) {
     host.insertAdjacentHTML("afterbegin", `<div class="empty">No usage in this period</div>`);
     return;
   }
   const W = host.clientWidth, H = 250, L = 48, R = 4, T = 8, B = 24;
   const iw = W - L - R, ih = H - T - B;
-  const max = niceMax(Math.max(...pts.map(p => provs.reduce((a, k) => a + (p[k] || 0), 0))));
+  const max = niceMax(Math.max(...pts.map(sum)));
   const step = iw / pts.length, bw = Math.max(1, Math.min(22, step - (step > 4 ? 2 : 0.5)));
   const y = v => T + ih - (v / max) * ih;
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${weekly ? "Weekly" : "Daily"} cost by provider">`;
+  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${weekly ? "Weekly" : "Daily"} cost">`;
   for (let i = 0; i <= 2; i++) {
     const v = (max / 2) * i, yy = y(v);
     s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--grid)" ${i === 0 ? "" : 'stroke-dasharray="2 3"'}/>`;
@@ -272,14 +305,14 @@ function renderChart() {
   pts.forEach((p, i) => {
     const x = L + i * step + (step - bw) / 2;
     let base = 0;
-    const stack = provs.filter(k => p[k] > 0);
-    stack.forEach((k, j) => {
-      const h = (p[k] / max) * ih, top = j === stack.length - 1;
-      const yTop = y(base + p[k]), gap = j > 0 ? 1 : 0;  // 2px surface gap between segments (1px each side)
+    const stack = series.map((x, j) => j).filter(j => p.v[j] > 0);
+    stack.forEach((j, n) => {
+      const h = (p.v[j] / max) * ih, top = n === stack.length - 1;
+      const yTop = y(base + p.v[j]), gap = n > 0 ? 1 : 0;  // 2px surface gap between segments (1px each side)
       const hh = Math.max(top ? 1 : 0, h - gap);
       const r = top ? Math.min(3, bw / 2, hh) : 0;
-      s += `<path d="${roundTop(x, yTop, bw, hh, r)}" fill="${COLORS[k]}"/>`;
-      base += p[k];
+      s += `<path d="${roundTop(x, yTop, bw, hh, r)}" fill="${series[j].color}"/>`;
+      base += p.v[j];
     });
     s += `<rect class="hit" data-i="${i}" x="${L + i * step}" y="${T}" width="${step}" height="${ih}" fill="transparent"/>`;
   });
@@ -298,10 +331,10 @@ function renderChart() {
     if (!hit) { tip.style.display = "none"; cursor.setAttribute("display", "none"); return; }
     const p = pts[+hit.dataset.i], x = L + (+hit.dataset.i) * step + step / 2;
     cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); cursor.setAttribute("display", "");
-    const total = provs.reduce((a, k) => a + (p[k] || 0), 0);
+    const rows = series.map((sr, j) => [sr, p.v[j]]).filter(([, v], j) => series.length <= 4 || v > 0);
     tip.innerHTML = `<div style="margin-bottom:4px;font-weight:600">${weekly ? `${fmtDay(p.day)} – ${fmtDay(p.end)}` : fmtDay(p.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</div>` +
-      provs.map(k => `<div class="row"><span><i style="background:${COLORS[k]}"></i>${NAMES[k]}</span><span class="num">${usd(p[k] || 0)}</span></div>`).join("") +
-      (provs.length > 1 ? `<div class="row" style="border-top:1px solid #333;margin-top:4px;padding-top:4px"><span>Total</span><span class="num">${usd(total)}</span></div>` : "");
+      rows.map(([sr, v]) => `<div class="row"><span><i style="background:${sr.color}"></i>${esc(sr.name)}</span><span class="num">${usd(v)}</span></div>`).join("") +
+      (series.length > 1 ? `<div class="row" style="border-top:1px solid #333;margin-top:4px;padding-top:4px"><span>Total</span><span class="num">${usd(sum(p))}</span></div>` : "");
     tip.style.display = "block";
     const tw = tip.offsetWidth;
     tip.style.left = Math.min(Math.max(0, x + 12), W - tw) + "px";
@@ -333,7 +366,6 @@ window.onScanDone = async () => { await updateStatus(); await load(); };
 window.addEventListener("resize", () => state.data && renderChart());
 async function selectModel(model) {
   state.model = model;
-  state.modelData = model ? await window.pywebview.api.get_summary(state.days, state.provider, model) : null;
   render();
 }
 $("table").addEventListener("click", e => {

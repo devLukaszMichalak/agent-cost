@@ -97,6 +97,29 @@ def price(provider, model, speed, geo, tok):
 FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h", "output")
 
 
+def model_ranks(db, recent_days=90):
+    """Models per provider ordered by cost over the last `recent_days` (then all-time).
+
+    Independent of the period on screen, so a model keeps its shade when switching views,
+    while the models in current use get the most distinct shades.
+    """
+    since = (dt.date.today() - dt.timedelta(days=recent_days - 1)).isoformat()
+    q = f"""SELECT provider, model, speed, geo, day >= ?, {', '.join(f'sum({f})' for f in FIELDS)}
+            FROM usage GROUP BY 1, 2, 3, 4, 5"""
+    recent, total = defaultdict(float), defaultdict(float)
+    for row in db.execute(q, (since,)):
+        c = price(row[0], row[1], row[2], row[3], dict(zip(FIELDS, row[5:])))
+        cost = sum(c[k] for k in ("input", "cacheRead", "cacheWrite", "output")) if c else 0
+        total[(row[0], row[1])] += cost
+        if row[4]:
+            recent[(row[0], row[1])] += cost
+    ranks = defaultdict(list)
+    for (p, m) in sorted(total, key=lambda k: (-recent[k], -total[k])):
+        if m:
+            ranks[p].append(m)
+    return dict(ranks)
+
+
 def summary(db, days=None, provider=None, model=None):
     now = dt.datetime.now()
     where, args = [], []
@@ -114,6 +137,7 @@ def summary(db, days=None, provider=None, model=None):
             FROM usage {w} GROUP BY provider, model, speed, geo, day"""
     prov = defaultdict(lambda: {"cost": 0.0, "tokens": 0})
     daily = defaultdict(lambda: defaultdict(float))
+    daily_m = defaultdict(lambda: defaultdict(float))
     models = defaultdict(lambda: {"cost": 0.0, "tokens": 0})
     months = defaultdict(lambda: {"cost": 0.0, "tokens": 0, **{p: 0.0 for p in PROVIDERS}})
     cat = defaultdict(float)
@@ -138,6 +162,7 @@ def summary(db, days=None, provider=None, model=None):
         speed_cost[speed or "standard"] += cost
         prov[pv]["cost"] += cost
         daily[day][pv] += cost
+        daily_m[day][model] += cost
         models[(pv, model)]["cost"] += cost; models[(pv, model)]["tokens"] += n
         mo = months[day[:7]]
         mo["cost"] += cost; mo["tokens"] += n; mo[pv] = mo.get(pv, 0) + cost
@@ -154,7 +179,8 @@ def summary(db, days=None, provider=None, model=None):
     series, d = [], start
     while d <= now.date():
         k = d.isoformat()
-        series.append({"day": k, **{p: round(daily[k].get(p, 0.0), 4) for p in PROVIDERS}})
+        series.append({"day": k, **{p: round(daily[k].get(p, 0.0), 4) for p in PROVIDERS},
+                       "m": {m: round(v, 4) for m, v in daily_m[k].items() if v}})
         d += dt.timedelta(days=1)
 
     meta = db.execute("SELECT count(*), min(day), max(ts) FROM usage").fetchone()
@@ -180,6 +206,7 @@ def summary(db, days=None, provider=None, model=None):
             key=lambda x: -x["cost"]),
         "months": sorted(({"month": k, **v} for k, v in months.items()), key=lambda x: x["month"], reverse=True),
         "unpriced": dict(unpriced),
+        "ranks": model_ranks(db),
         "meta": {"records": meta[0], "firstDay": meta[1], "dataDir": DATA_DIR,
                  "lastRecord": meta[2], "ratesModels": len(rates())},
     }
