@@ -1,0 +1,49 @@
+# agent-cost
+
+A small Windows desktop app that estimates what your AI coding agents would cost at pay-as-you-go API prices. It reads the session logs the agents already write on your machine.
+
+Supported agents:
+
+| Agent | Log location |
+|---|---|
+| Claude Code | `~/.claude/projects/**/*.jsonl` |
+| Codex | `~/.codex/sessions/**` and `~/.codex/archived_sessions` (`.jsonl` and `.jsonl.zst`) |
+| Antigravity | `~/.gemini/antigravity/conversations/*.db` |
+| Cursor | `%APPDATA%/Cursor/User/globalStorage/state.vscdb` (it keeps only partial data locally) |
+
+## What it shows
+
+- Total cost for the past 24h, 7 days, 30 days, 90 days, 1 year or all time, split by provider
+- A daily cost chart (weekly for long periods); click a model in the breakdown to chart only that model
+- Token totals, cache savings, cost by type (input, cache read, cache write, output) and by speed (standard or fast)
+- A breakdown by model or by month
+
+## How it works
+
+- On each launch the app checks for new log data. It remembers how far it read each file, so only new files and new lines are read.
+- Every model call is saved once, under a unique key, in `%LOCALAPPDATA%\AgentCost\usage.db`. Rows are never deleted, so history survives when an agent cleans up its own logs (Claude Code deletes transcripts after 30 days by default).
+- The database stores token counts, not dollars. Costs are calculated on read with [LiteLLM's price table](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), downloaded at most once a day. A price update re-prices all history.
+- These are API-equivalent estimates. If you use a subscription (Claude Max, ChatGPT Pro, …), you are not billed these amounts.
+
+## Run
+
+Requires Windows 10 or 11 (WebView2) and Python 3.10 or newer.
+
+```sh
+pip install -r requirements.txt
+pythonw app.py
+```
+
+To launch without a console window, create a shortcut that runs `pythonw.exe "<path>\app.py"`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `app.py` | Window (pywebview), background scan, API used by the page |
+| `scanner.py` | Incremental log parsing into SQLite |
+| `report.py` | Price lookup and summary queries |
+| `pbwire.py` | Minimal protobuf decoder for Antigravity data |
+| `ui/index.html` | The interface: plain HTML, CSS, JS and SVG charts |
+
+Data and logs: `%LOCALAPPDATA%\AgentCost\` (`usage.db`, `rates.json`, `app.log`).

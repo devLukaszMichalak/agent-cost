@@ -1,0 +1,185 @@
+"""Price stored usage with LiteLLM rates and build the dashboard summary.
+
+Costs are computed at read time, so a price-table update re-prices all history.
+"""
+import datetime as dt
+import json
+import os
+import re
+import time
+import urllib.request
+from collections import defaultdict
+
+from scanner import DATA_DIR, HOME
+
+LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
+RATES_CACHE = os.path.join(DATA_DIR, "rates.json")
+T3_RATES = os.path.join(HOME, ".t3", "userdata", "usage-model-rates.json")
+PROVIDERS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "cursor": "Cursor"}
+
+_rates = None
+
+
+def refresh_rates(max_age_s=86400):
+    """Download LiteLLM's price table at most once a day; keep the last good copy."""
+    try:
+        if os.path.exists(RATES_CACHE) and time.time() - os.path.getmtime(RATES_CACHE) < max_age_s:
+            return False
+        req = urllib.request.Request(LITELLM_URL, headers={"User-Agent": "agent-cost-estimator"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            doc = json.loads(r.read())
+        with open(RATES_CACHE + ".tmp", "w", encoding="utf8") as fh:
+            json.dump(doc, fh)
+        os.replace(RATES_CACHE + ".tmp", RATES_CACHE)
+        global _rates
+        _rates = None
+        return True
+    except Exception as e:
+        print("rates refresh failed:", e)
+        return False
+
+
+def rates():
+    global _rates
+    if _rates is None:
+        merged = {}
+        for path, unwrap in ((RATES_CACHE, False), (T3_RATES, True)):  # T3's copy wins when newer models are only there
+            try:
+                with open(path, encoding="utf8") as fh:
+                    doc = json.load(fh)
+                merged.update(doc["document"] if unwrap else doc)
+            except Exception:
+                pass
+        _rates = merged
+    return _rates
+
+
+def lookup(model):
+    r = rates()
+    if not model:
+        return None
+    bases = [model, re.sub(r"-\d{8}$", "", model), re.sub(r"-(high|medium|low|thinking)$", "", model)]
+    for b in bases:
+        for cand in (b, "anthropic/" + b, "openai/" + b, "gemini/" + b, "vertex_ai/" + b, "xai/" + b):
+            if cand in r and "input_cost_per_token" in r[cand]:
+                return r[cand]
+    return None
+
+
+def price(provider, model, speed, geo, tok):
+    """Return per-category cost dict, or None if the model has no price."""
+    r = lookup(model)
+    if not r:
+        return None
+    inp, out = r.get("input_cost_per_token", 0), r.get("output_cost_per_token", 0)
+    cr = r.get("cache_read_input_token_cost", inp)
+    cw5 = r.get("cache_creation_input_token_cost", inp)
+    cw1 = r.get("cache_creation_input_token_cost_above_1hr", cw5)
+    mult = 1.0
+    if speed == "fast":
+        if provider == "codex" and "input_cost_per_token_priority" in r:
+            inp = r["input_cost_per_token_priority"]
+            out = r.get("output_cost_per_token_priority", out)
+            cr = r.get("cache_read_input_token_cost_priority", cr)
+        else:
+            mult *= (r.get("provider_specific_entry") or {}).get("fast", 1)
+    if geo:
+        mult *= (r.get("provider_specific_entry") or {}).get(geo, 1)
+    return {
+        "input": tok["input"] * inp * mult,
+        "cacheRead": tok["cache_read"] * cr * mult,
+        "cacheWrite": (tok["cache_write_5m"] * cw5 + tok["cache_write_1h"] * cw1) * mult,
+        "output": tok["output"] * out * mult,
+        "savings": tok["cache_read"] * max(0.0, inp - cr) * mult,
+    }
+
+
+FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h", "output")
+
+
+def summary(db, days=None, provider=None, model=None):
+    now = dt.datetime.now()
+    where, args = [], []
+    if days == 1:
+        where.append("ts >= ?"); args.append(int((time.time() - 86400) * 1000))
+    elif days:
+        where.append("day >= ?"); args.append((now.date() - dt.timedelta(days=days - 1)).isoformat())
+    if provider:
+        where.append("provider = ?"); args.append(provider)
+    if model:
+        where.append("model = ?"); args.append(model)
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+
+    q = f"""SELECT provider, model, speed, geo, day, {', '.join(f'sum({f})' for f in FIELDS)}
+            FROM usage {w} GROUP BY provider, model, speed, geo, day"""
+    prov = defaultdict(lambda: {"cost": 0.0, "tokens": 0})
+    daily = defaultdict(lambda: defaultdict(float))
+    models = defaultdict(lambda: {"cost": 0.0, "tokens": 0})
+    months = defaultdict(lambda: {"cost": 0.0, "tokens": 0, **{p: 0.0 for p in PROVIDERS}})
+    cat = defaultdict(float)
+    speed_cost = defaultdict(float)
+    tot = defaultdict(int)
+    unpriced = defaultdict(int)
+    for row in db.execute(q, args):
+        pv, model, speed, geo, day = row[:5]
+        tok = dict(zip(FIELDS, row[5:]))
+        n = sum(tok.values())
+        for f in FIELDS:
+            tot[f] += tok[f]
+        prov[pv]["tokens"] += n
+        c = price(pv, model, speed, geo, tok)
+        if c is None:
+            if n:
+                unpriced[model or "unknown model"] += n
+            continue
+        cost = c["input"] + c["cacheRead"] + c["cacheWrite"] + c["output"]
+        for k in ("input", "cacheRead", "cacheWrite", "output", "savings"):
+            cat[k] += c[k]
+        speed_cost[speed or "standard"] += cost
+        prov[pv]["cost"] += cost
+        daily[day][pv] += cost
+        models[(pv, model)]["cost"] += cost; models[(pv, model)]["tokens"] += n
+        mo = months[day[:7]]
+        mo["cost"] += cost; mo["tokens"] += n; mo[pv] = mo.get(pv, 0) + cost
+
+    sess = dict(db.execute(f"SELECT provider, count(DISTINCT session) FROM usage {w} GROUP BY provider", args).fetchall())
+    total = sum(p["cost"] for p in prov.values())
+
+    # continuous day axis
+    if days:
+        start = now.date() - dt.timedelta(days=max(days, 1) - 1)
+    else:
+        first = db.execute("SELECT min(day) FROM usage").fetchone()[0]
+        start = dt.date.fromisoformat(first) if first else now.date()
+    series, d = [], start
+    while d <= now.date():
+        k = d.isoformat()
+        series.append({"day": k, **{p: round(daily[k].get(p, 0.0), 4) for p in PROVIDERS}})
+        d += dt.timedelta(days=1)
+
+    meta = db.execute("SELECT count(*), min(day), max(ts) FROM usage").fetchone()
+    return {
+        "total": total,
+        "sessions": sum(sess.values()),
+        "providers": [
+            {"id": p, "name": PROVIDERS[p], "cost": prov[p]["cost"], "tokens": prov[p]["tokens"],
+             "sessions": sess.get(p, 0), "share": prov[p]["cost"] / total if total else 0}
+            for p in PROVIDERS if prov[p]["tokens"] or sess.get(p)
+        ],
+        "daily": series,
+        "totals": {
+            "processed": sum(tot.values()), "cacheRead": tot["cache_read"],
+            "cacheWrite": tot["cache_write_5m"] + tot["cache_write_1h"],
+            "uncached": tot["input"], "output": tot["output"], "savings": cat["savings"],
+        },
+        "byType": {k: cat[k] for k in ("input", "cacheRead", "cacheWrite", "output")},
+        "bySpeed": {"standard": speed_cost["standard"], "fast": speed_cost["fast"]},
+        "models": sorted(
+            ({"model": m, "provider": p, "cost": v["cost"], "tokens": v["tokens"],
+              "share": v["cost"] / total if total else 0} for (p, m), v in models.items()),
+            key=lambda x: -x["cost"]),
+        "months": sorted(({"month": k, **v} for k, v in months.items()), key=lambda x: x["month"], reverse=True),
+        "unpriced": dict(unpriced),
+        "meta": {"records": meta[0], "firstDay": meta[1], "dataDir": DATA_DIR,
+                 "lastRecord": meta[2], "ratesModels": len(rates())},
+    }

@@ -1,0 +1,88 @@
+"""Agent Cost: desktop window that scans agent logs on launch and shows API-equivalent cost."""
+import os
+import sys
+import threading
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import webview  # noqa: E402
+
+import report  # noqa: E402
+import scanner  # noqa: E402
+
+os.makedirs(scanner.DATA_DIR, exist_ok=True)
+_log = open(os.path.join(scanner.DATA_DIR, "app.log"), "a", encoding="utf8", buffering=1)
+sys.stdout = sys.stderr = _log
+T0 = time.time()
+print(f"--- start {time.ctime()}")
+
+UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+
+
+class Api:
+    def __init__(self):
+        self._window = None
+        self._status = {"scanning": False, "done": 0, "total": 0, "last": None, "error": None}
+
+    def get_summary(self, days=None, provider=None, model=None):
+        t = time.time()
+        db = scanner.connect()
+        try:
+            return report.summary(db, days or None, provider or None, model or None)
+        finally:
+            db.close()
+            print(f"summary days={days} {time.time() - t:.3f}s (t+{time.time() - T0:.2f}s)")
+
+    def mark(self, what):
+        print(f"ui {what} at t+{time.time() - T0:.2f}s")
+
+    def get_status(self):
+        return self._status
+
+    def rescan(self):
+        if not self._status["scanning"]:
+            threading.Thread(target=self._scan, daemon=True).start()
+        return True
+
+    def _scan(self):
+        st = self._status
+        st.update(scanning=True, done=0, total=0, error=None)
+        self._push()
+        try:
+            report.refresh_rates()
+            db = scanner.connect()
+
+            def progress(i, n):
+                st.update(done=i, total=n)
+                if i % 25 == 0:
+                    self._push()
+
+            res = scanner.scan(db, progress)
+            db.close()
+            st["last"] = {**res, "at": time.time()}
+        except Exception as e:
+            st["error"] = str(e)
+            traceback.print_exc()
+        st["scanning"] = False
+        if self._window:
+            self._window.evaluate_js("window.onScanDone && window.onScanDone()")
+
+    def _push(self):
+        if self._window:
+            self._window.evaluate_js("window.onScanProgress && window.onScanProgress()")
+
+
+def main():
+    api = Api()
+    api._window = webview.create_window(
+        "Agent Cost", UI, js_api=api, width=1200, height=940, min_size=(900, 640),
+        background_color="#121212")
+    api._window.events.loaded += lambda: api.rescan()
+    webview.start(gui="edgechromium", private_mode=False,
+                  storage_path=os.path.join(scanner.DATA_DIR, "webview"))
+
+
+if __name__ == "__main__":
+    main()

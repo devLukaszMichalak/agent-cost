@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent Cost</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #121212; --surface: #191919; --line: #2a2a2a; --grid: #262626;
+    --text: #efefef; --text-2: #9c9c9c; --text-3: #6e6e6e;
+    --claude: #e76624; --codex: #e8e8e8; --antigravity: #9887ef; --cursor: #00a888;
+    --t-input: #8a8a8a; --t-read: #4a4a4a; --t-write: #b8b8b8; --t-output: #efefef;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+  .num { font-variant-numeric: tabular-nums; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 28px;
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
+  header h1 { font-size: 15px; font-weight: 600; margin: 0; }
+  #status { color: var(--text-2); font-size: 12.5px; flex: 1; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .seg button { background: none; border: 0; color: var(--text-2); padding: 5px 11px; border-radius: 6px;
+                font: inherit; font-size: 13px; cursor: pointer; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: #2c2c2c; color: var(--text); }
+  .btn { background: var(--surface); border: 1px solid var(--line); color: var(--text); border-radius: 8px;
+         padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 28px 40px; }
+  .top { display: grid; grid-template-columns: 300px 1fr; gap: 36px; }
+  .hero { font-size: 40px; font-weight: 700; letter-spacing: -0.5px; line-height: 1.1; }
+  .sub { color: var(--text-2); font-size: 12.5px; margin-top: 4px; }
+  .prov { display: grid; grid-template-columns: 10px 1fr auto; column-gap: 10px; align-items: baseline;
+          padding: 10px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; }
+  .prov:hover { background: var(--surface); }
+  .prov.dim { opacity: .4; }
+  .prov .dot { width: 8px; height: 8px; border-radius: 50%; align-self: center; }
+  .prov .name { font-weight: 600; }
+  .prov .name small { color: var(--text-2); font-weight: 400; margin-left: 6px; }
+  .prov .cost { font-weight: 600; }
+  .prov .meta { grid-column: 2 / 4; color: var(--text-2); font-size: 12.5px; }
+  #provs { margin-top: 18px; }
+  #clearFilter { margin-top: 6px; font-size: 12px; color: var(--text-2); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; display: none; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  .chart-head { display: flex; align-items: center; justify-content: space-between; }
+  .legend { display: flex; gap: 14px; color: var(--text-2); font-size: 12.5px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  #chart { position: relative; height: 250px; }
+  #chart svg { display: block; }
+  #tip { position: absolute; pointer-events: none; background: #222; border: 1px solid #333; border-radius: 8px;
+         padding: 8px 10px; font-size: 12.5px; min-width: 150px; display: none; z-index: 3; box-shadow: 0 6px 18px #0008; }
+  #tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  #tip .row span:first-child { color: var(--text-2); }
+  #tip i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 6px; }
+  section { margin-top: 32px; }
+  .tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+  .tile .l { color: var(--text-2); font-size: 12.5px; }
+  .tile .v { font-size: 18px; font-weight: 600; margin-top: 2px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+  .bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface); }
+  .bar div { height: 100%; }
+  .keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
+  .keys i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .keys b { color: var(--text); font-weight: 600; margin-left: 4px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--text-2); font-weight: 400; font-size: 12.5px; padding: 8px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--line); }
+  th.r, td.r { text-align: right; }
+  td.idx { color: var(--text-3); width: 32px; }
+  td .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; }
+  td .share { display: block; height: 2px; margin-top: 6px; border-radius: 1px; }
+  .muted { color: var(--text-2); }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: #1b1b1b; }
+  tr.selected td { background: #222; }
+  tr.selected td:first-child { box-shadow: inset 2px 0 0 var(--text); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; padding: 2px 4px 2px 10px; border: 1px solid var(--line);
+          border-radius: 999px; font-size: 12.5px; font-weight: 400; color: var(--text); background: var(--surface); vertical-align: 1px; }
+  .chip button { background: none; border: 0; color: var(--text-2); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 6px; }
+  .chip button:hover { color: var(--text); }
+  footer { margin-top: 28px; color: var(--text-3); font-size: 12px; }
+  footer code { color: var(--text-2); }
+  .empty { color: var(--text-2); padding: 80px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Cost</h1>
+  <div id="status">Starting…</div>
+  <div class="seg" id="periods" role="group" aria-label="Period"></div>
+  <button class="btn" id="rescan">Rescan</button>
+</header>
+<main id="main">
+  <div class="top">
+    <div>
+      <div class="hero num" id="total">—</div>
+      <div class="sub" id="subline">API-equivalent estimate</div>
+      <div id="provs"></div>
+      <button id="clearFilter">Show all providers</button>
+    </div>
+    <div>
+      <div class="chart-head"><h2><span id="chartTitle">Daily cost</span><span id="modelChip"></span></h2><div class="legend" id="legend"></div></div>
+      <div id="chart"><div id="tip"></div></div>
+    </div>
+  </div>
+
+  <section>
+    <h2>Totals</h2>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section class="two">
+    <div><h2>Cost by type</h2><div class="bar" id="typeBar"></div><div class="keys" id="typeKeys"></div></div>
+    <div><h2>Cost by speed</h2><div class="bar" id="speedBar"></div><div class="keys" id="speedKeys"></div></div>
+  </section>
+
+  <section>
+    <div class="chart-head"><h2>Breakdown</h2>
+      <div class="seg" id="breakdownMode"><button data-m="model" aria-pressed="true">Model</button><button data-m="month">Month</button></div>
+    </div>
+    <table id="table"></table>
+  </section>
+  <footer id="footer"></footer>
+</main>
+
+<script>
+const PERIODS = [["24h", 1], ["7 days", 7], ["30 days", 30], ["90 days", 90], ["1 year", 365], ["All", 0]];
+const COLORS = { claude: "var(--claude)", codex: "var(--codex)", antigravity: "var(--antigravity)", cursor: "var(--cursor)" };
+const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
+const state = { days: Number(localStorage.days ?? 90), provider: null, model: null, mode: "model", data: null, modelData: null };
+
+const $ = id => document.getElementById(id);
+const usd = v => "$" + (v ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const usdShort = v => v >= 1000 ? "$" + (v / 1000).toFixed(v >= 10000 ? 0 : 1) + "k" : "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(v ? 2 : 0));
+const tok = v => v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v);
+const pct = v => (v * 100).toFixed(1) + "%";
+const fmtDay = (s, opts = { month: "short", day: "numeric" }) => new Date(s + "T12:00:00").toLocaleDateString("en-US", opts);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// period buttons
+$("periods").innerHTML = PERIODS.map(([l, d]) => `<button data-d="${d}" aria-pressed="${d === state.days}">${l}</button>`).join("");
+$("periods").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.days = Number(b.dataset.d); localStorage.days = state.days;
+  [...$("periods").children].forEach(x => x.setAttribute("aria-pressed", x === b));
+  load();
+};
+$("breakdownMode").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.mode = b.dataset.m;
+  [...$("breakdownMode").children].forEach(x => x.setAttribute("aria-pressed", x === b));
+  renderTable();
+};
+$("rescan").onclick = () => window.pywebview.api.rescan();
+$("clearFilter").onclick = () => { state.provider = null; load(); };
+
+async function load() {
+  const t0 = performance.now();
+  state.data = await window.pywebview.api.get_summary(state.days, state.provider);
+  if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
+  state.modelData = state.model ? await window.pywebview.api.get_summary(state.days, state.provider, state.model) : null;
+  const t1 = performance.now();
+  render();
+  window.pywebview.api.mark(`load days=${state.days}: call ${(t1 - t0).toFixed(0)}ms, render ${(performance.now() - t1).toFixed(0)}ms`);
+}
+
+function render() {
+  const d = state.data;
+  $("total").textContent = usd(d.total);
+  $("subline").textContent = `${d.sessions.toLocaleString()} sessions · API-equivalent estimate`;
+  $("provs").innerHTML = d.providers.map(p => `
+    <div class="prov ${state.provider && state.provider !== p.id ? "dim" : ""}" data-p="${p.id}" title="Click to show only ${esc(p.name)}">
+      <span class="dot" style="background:${COLORS[p.id]}"></span>
+      <span class="name">${esc(p.name)}<small>${p.sessions} sessions</small></span>
+      <span class="cost num">${usd(p.cost)}</span>
+      <span class="meta num">${pct(p.share)} of cost · ${tok(p.tokens)} tokens</span>
+    </div>`).join("");
+  document.querySelectorAll(".prov").forEach(el => el.onclick = () => {
+    state.provider = state.provider === el.dataset.p ? null : el.dataset.p; load();
+  });
+  $("clearFilter").style.display = state.provider ? "inline" : "none";
+
+  const shown = d.providers.map(p => p.id);
+  $("legend").innerHTML = shown.length > 1 && !state.model ? shown.map(p => `<span><i style="background:${COLORS[p]}"></i>${NAMES[p]}</span>`).join("") : "";
+  renderChart();
+
+  const t = d.totals;
+  $("tiles").innerHTML = [
+    ["Processed tokens", tok(t.processed)], ["Cache read", tok(t.cacheRead)], ["Cache write", tok(t.cacheWrite)],
+    ["Uncached input", tok(t.uncached)], ["Output", tok(t.output)], ["Cache savings", usd(t.savings)],
+  ].map(([l, v]) => `<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div></div>`).join("");
+
+  bar("typeBar", "typeKeys", [
+    ["Input", d.byType.input, "var(--t-input)"], ["Cache read", d.byType.cacheRead, "var(--t-read)"],
+    ["Cache write", d.byType.cacheWrite, "var(--t-write)"], ["Output", d.byType.output, "var(--t-output)"]]);
+  bar("speedBar", "speedKeys", [["Standard", d.bySpeed.standard, "var(--t-read)"], ["Fast", d.bySpeed.fast, "var(--t-write)"]]);
+  renderTable();
+
+  const un = Object.entries(d.unpriced);
+  const first = d.meta.firstDay ? fmtDay(d.meta.firstDay, { year: "numeric", month: "short", day: "numeric" }) : "—";
+  $("footer").innerHTML = `${d.meta.records.toLocaleString()} stored model calls since ${first} · data kept in <code>${esc(d.meta.dataDir)}</code>`
+    + (un.length ? `<br>Not priced (no rate in the price table): ${un.map(([m, n]) => `${esc(m)} (${tok(n)} tokens)`).join(", ")}` : "");
+}
+
+function bar(barId, keyId, parts) {
+  const sum = parts.reduce((a, p) => a + p[1], 0) || 1;
+  $(barId).innerHTML = parts.filter(p => p[1] > 0).map(p => `<div style="flex:${p[1] / sum};background:${p[2]}" title="${p[0]}: ${usd(p[1])}"></div>`).join("");
+  $(keyId).innerHTML = parts.map(p => `<span><i style="background:${p[2]}"></i>${p[0]}<b class="num">${usd(p[1])}</b></span>`).join("");
+}
+
+function renderTable() {
+  const d = state.data; if (!d) return;
+  if (state.mode === "model") {
+    $("table").innerHTML = `<tr><th>#</th><th>Model</th><th class="r">Cost</th><th class="r">Share</th><th class="r">Tokens</th></tr>` +
+      d.models.map((m, i) => `<tr class="clickable ${m.model === state.model ? "selected" : ""}" data-model="${esc(m.model)}" title="Show only ${esc(m.model)} in the chart"><td class="idx">${i + 1}</td>
+        <td><span class="sw" style="background:${COLORS[m.provider]}"></span>${esc(m.model)}
+          <span class="share" style="width:${Math.max(2, m.share * 100)}%;background:${COLORS[m.provider]}"></span></td>
+        <td class="r num">${usd(m.cost)}</td><td class="r num muted">${pct(m.share)}</td><td class="r num muted">${tok(m.tokens)}</td></tr>`).join("");
+  } else {
+    const cols = d.providers.filter(p => p.tokens).map(p => p.id);
+    $("table").innerHTML = `<tr><th>Month</th>${cols.map(p => `<th class="r">${NAMES[p]}</th>`).join("")}<th class="r">Total</th><th class="r">Tokens</th></tr>` +
+      d.months.map(m => `<tr><td>${new Date(m.month + "-15").toLocaleDateString("en-US", { month: "long", year: "numeric" })}</td>
+        ${cols.map(p => `<td class="r num muted">${usd(m[p])}</td>`).join("")}
+        <td class="r num">${usd(m.cost)}</td><td class="r num muted">${tok(m.tokens)}</td></tr>`).join("");
+  }
+}
+
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+}
+
+function renderChart() {
+  const host = $("chart"), tip = $("tip");
+  host.querySelectorAll("svg, .empty").forEach(n => n.remove());
+  const src = state.modelData || state.data;
+  const provs = src.providers.filter(p => !state.model || p.tokens).map(p => p.id);
+  let pts = src.daily;
+  const m = state.model && state.data.models.find(x => x.model === state.model);
+  $("modelChip").innerHTML = state.model
+    ? `<span class="chip"><span class="sw" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${COLORS[m ? m.provider : provs[0]]}"></span>${esc(state.model)} · ${usd(m ? m.cost : 0)}<button id="clearModel" title="Show all models (Esc)" aria-label="Show all models">×</button></span>`
+    : "";
+  if (state.model) $("clearModel").onclick = () => selectModel(null);
+  const weekly = pts.length > 120;
+  $("chartTitle").textContent = weekly ? "Weekly cost" : "Daily cost";
+  if (weekly) {  // fold days into weeks so bars stay readable
+    const out = [];
+    for (let i = 0; i < pts.length; i += 7) {
+      const chunk = pts.slice(i, i + 7), o = { day: chunk[0].day, end: chunk.at(-1).day };
+      provs.forEach(p => o[p] = chunk.reduce((a, c) => a + (c[p] || 0), 0));
+      out.push(o);
+    }
+    pts = out;
+  }
+  if (!pts.length || !state.data.total) {
+    host.insertAdjacentHTML("afterbegin", `<div class="empty">No usage in this period</div>`);
+    return;
+  }
+  const W = host.clientWidth, H = 250, L = 48, R = 4, T = 8, B = 24;
+  const iw = W - L - R, ih = H - T - B;
+  const max = niceMax(Math.max(...pts.map(p => provs.reduce((a, k) => a + (p[k] || 0), 0))));
+  const step = iw / pts.length, bw = Math.max(1, Math.min(22, step - (step > 4 ? 2 : 0.5)));
+  const y = v => T + ih - (v / max) * ih;
+  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${weekly ? "Weekly" : "Daily"} cost by provider">`;
+  for (let i = 0; i <= 2; i++) {
+    const v = (max / 2) * i, yy = y(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--grid)" ${i === 0 ? "" : 'stroke-dasharray="2 3"'}/>`;
+    s += `<text x="${L - 8}" y="${yy + 4}" fill="var(--text-3)" font-size="11" text-anchor="end">${usdShort(v)}</text>`;
+  }
+  pts.forEach((p, i) => {
+    const x = L + i * step + (step - bw) / 2;
+    let base = 0;
+    const stack = provs.filter(k => p[k] > 0);
+    stack.forEach((k, j) => {
+      const h = (p[k] / max) * ih, top = j === stack.length - 1;
+      const yTop = y(base + p[k]), gap = j > 0 ? 1 : 0;  // 2px surface gap between segments (1px each side)
+      const hh = Math.max(top ? 1 : 0, h - gap);
+      const r = top ? Math.min(3, bw / 2, hh) : 0;
+      s += `<path d="${roundTop(x, yTop, bw, hh, r)}" fill="${COLORS[k]}"/>`;
+      base += p[k];
+    });
+    s += `<rect class="hit" data-i="${i}" x="${L + i * step}" y="${T}" width="${step}" height="${ih}" fill="transparent"/>`;
+  });
+  const ticks = Math.min(6, pts.length);
+  for (let t = 0; t < ticks; t++) {
+    const i = Math.round((pts.length - 1) * (ticks === 1 ? 0 : t / (ticks - 1)));
+    const x = L + i * step + step / 2;
+    s += `<text x="${x}" y="${H - 6}" fill="var(--text-3)" font-size="11" text-anchor="${t === 0 ? "start" : t === ticks - 1 ? "end" : "middle"}">${fmtDay(pts[i].day).toUpperCase()}</text>`;
+  }
+  s += `<line id="cursor" x1="0" x2="0" y1="${T}" y2="${T + ih}" stroke="#555" display="none"/></svg>`;
+  host.insertAdjacentHTML("afterbegin", s);
+
+  const svg = host.querySelector("svg"), cursor = svg.querySelector("#cursor");
+  svg.addEventListener("mousemove", e => {
+    const hit = e.target.closest(".hit");
+    if (!hit) { tip.style.display = "none"; cursor.setAttribute("display", "none"); return; }
+    const p = pts[+hit.dataset.i], x = L + (+hit.dataset.i) * step + step / 2;
+    cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); cursor.setAttribute("display", "");
+    const total = provs.reduce((a, k) => a + (p[k] || 0), 0);
+    tip.innerHTML = `<div style="margin-bottom:4px;font-weight:600">${weekly ? `${fmtDay(p.day)} – ${fmtDay(p.end)}` : fmtDay(p.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</div>` +
+      provs.map(k => `<div class="row"><span><i style="background:${COLORS[k]}"></i>${NAMES[k]}</span><span class="num">${usd(p[k] || 0)}</span></div>`).join("") +
+      (provs.length > 1 ? `<div class="row" style="border-top:1px solid #333;margin-top:4px;padding-top:4px"><span>Total</span><span class="num">${usd(total)}</span></div>` : "");
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(0, x + 12), W - tw) + "px";
+    tip.style.top = "8px";
+    if (x + 12 + tw > W) tip.style.left = Math.max(0, x - tw - 12) + "px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; cursor.setAttribute("display", "none"); });
+}
+
+function roundTop(x, y, w, h, r) {
+  if (h <= 0) return "";
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+async function updateStatus() {
+  const s = await window.pywebview.api.get_status();
+  $("rescan").disabled = s.scanning;
+  if (s.scanning) $("status").textContent = s.total ? `Scanning logs… ${s.done}/${s.total} files` : "Checking for new logs…";
+  else if (s.error) $("status").textContent = "Scan failed: " + s.error;
+  else if (s.last) {
+    const at = new Date(s.last.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("status").textContent = s.last.files
+      ? `Updated ${at} · read ${s.last.files} changed log files, ${s.last.records.toLocaleString()} new model calls`
+      : `Up to date · checked ${at}`;
+  }
+}
+window.onScanProgress = updateStatus;
+window.onScanDone = async () => { await updateStatus(); await load(); };
+window.addEventListener("resize", () => state.data && renderChart());
+async function selectModel(model) {
+  state.model = model;
+  state.modelData = model ? await window.pywebview.api.get_summary(state.days, state.provider, model) : null;
+  render();
+}
+$("table").addEventListener("click", e => {
+  const tr = e.target.closest("tr[data-model]"); if (!tr) return;
+  selectModel(state.model === tr.dataset.model ? null : tr.dataset.model);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && state.model) selectModel(null); });
+window.addEventListener("pywebviewready", async () => { window.pywebview.api.mark("pywebviewready"); await load(); await updateStatus(); });
+</script>
+</body>
+</html>
