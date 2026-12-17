@@ -13,8 +13,8 @@ Supported agents:
 
 ## What it shows
 
-- Total cost for the past 24h, 7 days, 30 days, 90 days, 1 year or all time, split by provider
-- A daily cost chart (weekly for long periods); click a model in the breakdown to chart only that model
+- Total cost for today, the past 24h, 7 days, 30 days, 90 days, 1 year or all time, split by provider
+- A cost chart, as stacked bars or lines: hourly for Today, 24h and "7d hourly", daily otherwise (weekly for long periods); click a model in the breakdown to chart only that model
 - Token totals, cache savings, cost by type (input, cache read, cache write, output) and by speed (standard or fast)
 - A breakdown by model or by month
 
@@ -27,12 +27,16 @@ Supported agents:
 
 ## Run
 
-Requires Windows 10 or 11 (WebView2) and Python 3.10 or newer.
+Requires Windows 10 or 11 (WebView2), Python 3.10 or newer, and Node.js to build the page.
 
 ```sh
 pip install -r requirements.txt
+npm install
+npm run build      # bundles ui/ into dist/, which the window loads
 pythonw app.py
 ```
+
+Run `npm run build` again after changing anything in `ui/`. To edit the page with live reload, run `npm run dev` and start the app with `AGENT_COST_DEV_URL=http://localhost:5173` set.
 
 To add Desktop and Start menu shortcuts that launch without a console window, run `python install.py`. The shortcuts use the app icon and share the window's taskbar ID, so a pinned icon and the running window are one taskbar button.
 
@@ -44,7 +48,9 @@ To add Desktop and Start menu shortcuts that launch without a console window, ru
 | `scanner.py` | Incremental log parsing into SQLite |
 | `report.py` | Price lookup and summary queries |
 | `pbwire.py` | Minimal protobuf decoder for Antigravity data |
-| `ui/index.html` | The interface: plain HTML, CSS, JS and SVG charts |
+| `ui/index.html` | Page layout and styles |
+| `ui/src/main.js` | Page logic and charts ([ECharts](https://echarts.apache.org), bar or line) |
+| `vite.config.js`, `package.json` | Vite build of `ui/` into `dist/` |
 | `install.py` | Creates the Desktop and Start menu shortcuts |
 | `assets/agent-cost.ico` | App icon; `assets/make_icon.py` redraws it (needs Pillow) |
 

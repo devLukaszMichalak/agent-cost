@@ -1,0 +1,17 @@
+{
+  "name": "agent-cost",
+  "private": true,
+  "description": "The Agent Cost window's page. `npm run build` bundles ui/ into dist/, which app.py loads.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "echarts": "^6.1.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.4"
+  }
+}

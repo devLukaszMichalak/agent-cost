@@ -48,13 +48,16 @@
   .legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; color: var(--text-2); font-size: 12.5px; }
   .legend span { white-space: nowrap; }
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .legend { flex: 1; }
+  .seg.small button { padding: 2px 9px; font-size: 12px; }
   #chart { position: relative; height: 250px; }
-  #chart svg { display: block; }
-  #tip { position: absolute; pointer-events: none; background: #222; border: 1px solid #333; border-radius: 8px;
-         padding: 8px 10px; font-size: 12.5px; min-width: 150px; display: none; z-index: 3; box-shadow: 0 6px 18px #0008; }
-  #tip .row { display: flex; justify-content: space-between; gap: 14px; }
-  #tip .row span:first-child { color: var(--text-2); }
-  #tip i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 6px; }
+  #plot { position: absolute; inset: 0; }
+  #chart .empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 0; }
+  .tip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tip .row span:first-child { color: var(--text-2); }
+  .tip .row.total { border-top: 1px solid #333; margin-top: 4px; padding-top: 4px; }
+  .tip i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 6px; }
+  .tip .num { font-variant-numeric: tabular-nums; }
   section { margin-top: 32px; }
   .tiles { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
   .tile .l { color: var(--text-2); font-size: 12.5px; }
@@ -102,8 +105,11 @@
       <button id="clearFilter">Show all providers</button>
     </div>
     <div>
-      <div class="chart-head"><h2><span id="chartTitle">Daily cost</span><span id="modelChip"></span></h2><div class="legend" id="legend"></div></div>
-      <div id="chart"><div id="tip"></div></div>
+      <div class="chart-head"><h2><span id="chartTitle">Daily cost</span><span id="modelChip"></span></h2>
+        <div class="legend" id="legend"></div>
+        <div class="seg small" id="chartType" role="group" aria-label="Chart type"><button data-t="bar" aria-pressed="true">Bars</button><button data-t="line">Lines</button></div>
+      </div>
+      <div id="chart"><div id="plot"></div></div>
     </div>
   </div>
 
@@ -126,286 +132,6 @@
   <footer id="footer"></footer>
 </main>
 
-<script>
-// Period ids: number of days, "h" suffix for hourly bars (24h is always hourly), or "today"
-// (00:00-24:00 by hour).
-const PERIODS = [["Today", "today"], ["24h", "1"], ["7d hourly", "7h"], ["7 days", "7"], ["30 days", "30"], ["90 days", "90"], ["1 year", "365"], ["All", "0"]];
-const COLORS = { claude: "var(--claude)", codex: "var(--codex)", antigravity: "var(--antigravity)", cursor: "var(--cursor)" };
-const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
-const state = { period: PERIODS.some(p => p[1] === localStorage.days) ? localStorage.days : "90", provider: null, model: null, mode: "model", data: null, modelData: null };
-
-const $ = id => document.getElementById(id);
-const usd = v => "$" + (v ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const usdShort = v => v >= 1000 ? "$" + (v / 1000).toFixed(v >= 10000 ? 0 : 1) + "k" : "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(v ? 2 : 0));
-const tok = v => v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v);
-const pct = v => (v * 100).toFixed(1) + "%";
-const fmtDay = (s, opts = { month: "short", day: "numeric" }) => new Date(s + "T12:00:00").toLocaleDateString("en-US", opts);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-// period buttons
-$("periods").innerHTML = PERIODS.map(([l, d]) => `<button data-d="${d}" aria-pressed="${d === state.period}">${l}</button>`).join("");
-$("periods").onclick = e => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.period = b.dataset.d; localStorage.days = state.period;
-  [...$("periods").children].forEach(x => x.setAttribute("aria-pressed", x === b));
-  load();
-};
-$("breakdownMode").onclick = e => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.mode = b.dataset.m;
-  [...$("breakdownMode").children].forEach(x => x.setAttribute("aria-pressed", x === b));
-  renderTable();
-};
-$("rescan").onclick = () => window.pywebview.api.rescan();
-$("clearFilter").onclick = () => { state.provider = null; load(); };
-
-async function load() {
-  const t0 = performance.now();
-  const today = state.period === "today";
-  state.data = await window.pywebview.api.get_summary(today ? 1 : parseInt(state.period), state.provider,
-                                                      null, state.period.endsWith("h"), today);
-  if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
-  const t1 = performance.now();
-  render();
-  window.pywebview.api.mark(`load period=${state.period}: call ${(t1 - t0).toFixed(0)}ms, render ${(performance.now() - t1).toFixed(0)}ms`);
-}
-
-function render() {
-  const d = state.data;
-  $("total").textContent = usd(d.total);
-  $("subline").textContent = `${d.sessions.toLocaleString()} sessions · API-equivalent estimate`;
-  $("provs").innerHTML = d.providers.map(p => `
-    <div class="prov ${state.provider && state.provider !== p.id ? "dim" : ""}" data-p="${p.id}" title="Click to show only ${esc(p.name)}">
-      <span class="dot" style="background:${COLORS[p.id]}"></span>
-      <span class="name">${esc(p.name)}<small>${p.sessions} sessions</small></span>
-      <span class="cost num">${usd(p.cost)}</span>
-      <span class="meta num">${pct(p.share)} of cost · ${tok(p.tokens)} tokens</span>
-    </div>`).join("");
-  document.querySelectorAll(".prov").forEach(el => el.onclick = () => {
-    state.provider = state.provider === el.dataset.p ? null : el.dataset.p; load();
-  });
-  $("clearFilter").style.display = state.provider ? "inline" : "none";
-
-  renderChart();
-
-  const t = d.totals;
-  $("tiles").innerHTML = [
-    ["Processed tokens", tok(t.processed)], ["Cache read", tok(t.cacheRead)], ["Cache write", tok(t.cacheWrite)],
-    ["Uncached input", tok(t.uncached)], ["Output", tok(t.output)], ["Cache savings", usd(t.savings)],
-  ].map(([l, v]) => `<div class="tile"><div class="l">${l}</div><div class="v num">${v}</div></div>`).join("");
-
-  bar("typeBar", "typeKeys", [
-    ["Input", d.byType.input, "var(--t-input)"], ["Cache read", d.byType.cacheRead, "var(--t-read)"],
-    ["Cache write", d.byType.cacheWrite, "var(--t-write)"], ["Output", d.byType.output, "var(--t-output)"]]);
-  bar("speedBar", "speedKeys", [["Standard", d.bySpeed.standard, "var(--t-read)"], ["Fast", d.bySpeed.fast, "var(--t-write)"]]);
-  renderTable();
-
-  const un = Object.entries(d.unpriced);
-  const first = d.meta.firstDay ? fmtDay(d.meta.firstDay, { year: "numeric", month: "short", day: "numeric" }) : "—";
-  $("footer").innerHTML = `${d.meta.records.toLocaleString()} stored model calls since ${first} · data kept in <code>${esc(d.meta.dataDir)}</code>`
-    + (un.length ? `<br>Not priced (no rate in the price table): ${un.map(([m, n]) => `${esc(m)} (${tok(n)} tokens)`).join(", ")}` : "");
-}
-
-function bar(barId, keyId, parts) {
-  const sum = parts.reduce((a, p) => a + p[1], 0) || 1;
-  $(barId).innerHTML = parts.filter(p => p[1] > 0).map(p => `<div style="flex:${p[1] / sum};background:${p[2]}" title="${p[0]}: ${usd(p[1])}"></div>`).join("");
-  $(keyId).innerHTML = parts.map(p => `<span><i style="background:${p[2]}"></i>${p[0]}<b class="num">${usd(p[1])}</b></span>`).join("");
-}
-
-function renderTable() {
-  const d = state.data; if (!d) return;
-  if (state.mode === "model") {
-    $("table").innerHTML = `<tr><th>#</th><th>Model</th><th class="r">Cost</th><th class="r">Share</th><th class="r">Tokens</th></tr>` +
-      d.models.map((m, i) => `<tr class="clickable ${m.model === state.model ? "selected" : ""}" data-model="${esc(m.model)}" title="Show only ${esc(m.model)} in the chart"><td class="idx">${i + 1}</td>
-        <td><span class="sw" style="background:${modelColor(m.model, m.provider)}"></span>${esc(m.model)}
-          <span class="share" style="width:${Math.max(2, m.share * 100)}%;background:${modelColor(m.model, m.provider)}"></span></td>
-        <td class="r num">${usd(m.cost)}</td><td class="r num muted">${pct(m.share)}</td><td class="r num muted">${tok(m.tokens)}</td></tr>`).join("");
-  } else {
-    const cols = d.providers.filter(p => p.tokens).map(p => p.id);
-    $("table").innerHTML = `<tr><th>Month</th>${cols.map(p => `<th class="r">${NAMES[p]}</th>`).join("")}<th class="r">Total</th><th class="r">Tokens</th></tr>` +
-      d.months.map(m => `<tr><td>${new Date(m.month + "-15").toLocaleDateString("en-US", { month: "long", year: "numeric" })}</td>
-        ${cols.map(p => `<td class="r num muted">${usd(m[p])}</td>`).join("")}
-        <td class="r num">${usd(m.cost)}</td><td class="r num muted">${tok(m.tokens)}</td></tr>`).join("");
-  }
-}
-
-function niceMax(v) {
-  if (v <= 0) return 1;
-  const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
-  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
-}
-
-// Each provider's models get their own shade of its hue. The order comes from the server's
-// ranking (cost over the last 90 days), so a model keeps its color when the period changes and
-// the models in current use get the first, most distinct shades. Lists are ordered so
-// neighbours in a stack contrast; past the end of a list, shades repeat.
-const SHADES = {
-  claude:      ["#e76624", "#fbc49c", "#9c4216", "#f5935a", "#f2b33d", "#c9531a",
-                "#ffe3cc", "#d9472b", "#7a3412", "#e8a273"],
-  codex:       ["#f2f2f2", "#8c8c8c", "#c9c9c9", "#5e5e5e", "#b8c4d6", "#a89f91",
-                "#e3ddd2", "#6f7b8c", "#9fb3a6", "#4a4d52"],
-  antigravity: ["#9887ef", "#d2cafa", "#6a55d6", "#b3a6f5", "#c99cf0", "#7f8cf0",
-                "#ebe6ff", "#5546a8", "#a77be0", "#8f86b8"],
-  cursor:      ["#00a888", "#86e2ce", "#00705a", "#3fc4a6", "#5fcfd6", "#2e8f7a",
-                "#c2f2e6", "#0f8c9c", "#7bc49a", "#00595f"],
-};
-const shadeIndex = (model, provider) => (state.data?.ranks?.[provider] || []).indexOf(model);
-function modelColor(model, provider) {
-  const list = SHADES[provider] || SHADES.codex;
-  const i = shadeIndex(model, provider);
-  return i >= 0 ? list[i % list.length] : list[list.length - 1];
-}
-
-function chartSeries() {
-  const d = state.data;
-  if (state.model) {
-    const m = d.models.find(x => x.model === state.model);
-    return [{ name: state.model, color: modelColor(state.model, m?.provider), val: p => p.m?.[state.model] || 0 }];
-  }
-  if (state.provider) {  // one provider: stack its models in their shades
-    const rank = m => { const i = shadeIndex(m.model, m.provider); return i < 0 ? Infinity : i; };
-    return d.models.filter(m => m.provider === state.provider && m.cost > 0)
-      .sort((x, y) => rank(x) - rank(y))
-      .map(m => ({ name: m.model, color: modelColor(m.model, m.provider), val: p => p.m?.[m.model] || 0 }));
-  }
-  return d.providers.map(p => ({ name: p.name, color: COLORS[p.id], val: x => x[p.id] || 0 }));
-}
-
-function renderChart() {
-  const host = $("chart"), tip = $("tip");
-  host.querySelectorAll("svg, .empty").forEach(n => n.remove());
-  const series = chartSeries();
-  const sel = state.model && state.data.models.find(x => x.model === state.model);
-  $("modelChip").innerHTML = state.model
-    ? `<span class="chip"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${series[0].color}"></span>${esc(state.model)} · ${usd(sel ? sel.cost : 0)}<button id="clearModel" title="Show all models (Esc)" aria-label="Show all models">×</button></span>`
-    : "";
-  if (state.model) $("clearModel").onclick = () => selectModel(null);
-  $("legend").innerHTML = series.length > 1
-    ? series.map(x => `<span><i style="background:${x.color}"></i>${esc(x.name)}</span>`).join("") : "";
-
-  let pts = state.data.daily.map(p => ({ day: p.day, v: series.map(x => x.val(p)) }));
-  const hourly = state.data.bucket === "hour";  // keys like "2026-12-17T14"
-  const weekly = !hourly && pts.length > 120;
-  const unit = hourly ? "Hourly" : weekly ? "Weekly" : "Daily";
-  $("chartTitle").textContent = `${unit} cost`;
-  const fmtHour = k => `${k.slice(11, 13)}:00`;
-  const tickLabel = k => hourly ? fmtHour(k) : fmtDay(k).toUpperCase();
-  const tipTitle = p => hourly
-    ? `${fmtDay(p.day.slice(0, 10), { weekday: "short", month: "short", day: "numeric" })} · ${fmtHour(p.day)}–${String((+p.day.slice(11, 13) + 1) % 24).padStart(2, "0")}:00`
-    : weekly ? `${fmtDay(p.day)} – ${fmtDay(p.end)}`
-    : fmtDay(p.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-  if (weekly) {  // fold days into weeks so bars stay readable
-    const out = [];
-    for (let i = 0; i < pts.length; i += 7) {
-      const chunk = pts.slice(i, i + 7);
-      out.push({ day: chunk[0].day, end: chunk.at(-1).day, v: series.map((_, j) => chunk.reduce((a, c) => a + c.v[j], 0)) });
-    }
-    pts = out;
-  }
-  const sum = p => p.v.reduce((a, b) => a + b, 0);
-  if (!pts.length || !pts.some(p => sum(p) > 0)) {
-    host.insertAdjacentHTML("afterbegin", `<div class="empty">No usage in this period</div>`);
-    return;
-  }
-  const W = host.clientWidth, H = 250, L = 48, R = 4, T = 8, B = 24;
-  const iw = W - L - R, ih = H - T - B;
-  const max = niceMax(Math.max(...pts.map(sum)));
-  const step = iw / pts.length, bw = Math.max(1, Math.min(22, step - (step > 4 ? 2 : 0.5)));
-  const y = v => T + ih - (v / max) * ih;
-  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${unit} cost">`;
-  for (let i = 0; i <= 2; i++) {
-    const v = (max / 2) * i, yy = y(v);
-    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--grid)" ${i === 0 ? "" : 'stroke-dasharray="2 3"'}/>`;
-    s += `<text x="${L - 8}" y="${yy + 4}" fill="var(--text-3)" font-size="11" text-anchor="end">${usdShort(v)}</text>`;
-  }
-  pts.forEach((p, i) => {
-    const x = L + i * step + (step - bw) / 2;
-    let base = 0;
-    const stack = series.map((x, j) => j).filter(j => p.v[j] > 0);
-    stack.forEach((j, n) => {
-      const h = (p.v[j] / max) * ih, top = n === stack.length - 1;
-      const yTop = y(base + p.v[j]), gap = n > 0 ? 1 : 0;  // 2px surface gap between segments (1px each side)
-      const hh = Math.max(top ? 1 : 0, h - gap);
-      const r = top ? Math.min(3, bw / 2, hh) : 0;
-      s += `<path d="${roundTop(x, yTop, bw, hh, r)}" fill="${series[j].color}"/>`;
-      base += p.v[j];
-    });
-    s += `<rect class="hit" data-i="${i}" x="${L + i * step}" y="${T}" width="${step}" height="${ih}" fill="transparent"/>`;
-  });
-  if (hourly && pts.length > 48) {  // multi-day hourly: a faint line and the date at each midnight
-    pts.forEach((p, i) => {
-      if (p.day.slice(11, 13) !== "00") return;
-      const x = L + i * step;
-      s += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T + ih}" stroke="var(--grid)"/>`;
-      if (x + 4 < W - R - 40) s += `<text x="${x + 4}" y="${H - 6}" fill="var(--text-3)" font-size="11">${fmtDay(p.day.slice(0, 10), { weekday: "short", day: "numeric" }).toUpperCase()}</text>`;
-    });
-  } else if (hourly) {  // Today / 24h: a label every 3 clock hours
-    pts.forEach((p, i) => {
-      if (+p.day.slice(11, 13) % 3) return;
-      const x = L + i * step + step / 2;
-      const anchor = x - L < 20 ? "start" : W - R - x < 20 ? "end" : "middle";
-      s += `<text x="${anchor === "start" ? L + i * step : anchor === "end" ? L + (i + 1) * step : x}" y="${H - 6}" fill="var(--text-3)" font-size="11" text-anchor="${anchor}">${fmtHour(p.day)}</text>`;
-    });
-  } else {
-    const ticks = Math.min(6, pts.length);
-    for (let t = 0; t < ticks; t++) {
-      const i = Math.round((pts.length - 1) * (ticks === 1 ? 0 : t / (ticks - 1)));
-      const x = L + i * step + step / 2;
-      s += `<text x="${x}" y="${H - 6}" fill="var(--text-3)" font-size="11" text-anchor="${t === 0 ? "start" : t === ticks - 1 ? "end" : "middle"}">${tickLabel(pts[i].day)}</text>`;
-    }
-  }
-  s += `<line id="cursor" x1="0" x2="0" y1="${T}" y2="${T + ih}" stroke="#555" display="none"/></svg>`;
-  host.insertAdjacentHTML("afterbegin", s);
-
-  const svg = host.querySelector("svg"), cursor = svg.querySelector("#cursor");
-  svg.addEventListener("mousemove", e => {
-    const hit = e.target.closest(".hit");
-    if (!hit) { tip.style.display = "none"; cursor.setAttribute("display", "none"); return; }
-    const p = pts[+hit.dataset.i], x = L + (+hit.dataset.i) * step + step / 2;
-    cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); cursor.setAttribute("display", "");
-    const rows = series.map((sr, j) => [sr, p.v[j]]).filter(([, v], j) => series.length <= 4 || v > 0);
-    tip.innerHTML = `<div style="margin-bottom:4px;font-weight:600">${tipTitle(p)}</div>` +
-      rows.map(([sr, v]) => `<div class="row"><span><i style="background:${sr.color}"></i>${esc(sr.name)}</span><span class="num">${usd(v)}</span></div>`).join("") +
-      (series.length > 1 ? `<div class="row" style="border-top:1px solid #333;margin-top:4px;padding-top:4px"><span>Total</span><span class="num">${usd(sum(p))}</span></div>` : "");
-    tip.style.display = "block";
-    const tw = tip.offsetWidth;
-    tip.style.left = Math.min(Math.max(0, x + 12), W - tw) + "px";
-    tip.style.top = "8px";
-    if (x + 12 + tw > W) tip.style.left = Math.max(0, x - tw - 12) + "px";
-  });
-  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; cursor.setAttribute("display", "none"); });
-}
-
-function roundTop(x, y, w, h, r) {
-  if (h <= 0) return "";
-  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
-}
-
-async function updateStatus() {
-  const s = await window.pywebview.api.get_status();
-  $("rescan").disabled = s.scanning;
-  if (s.scanning) $("status").textContent = s.total ? `Scanning logs… ${s.done}/${s.total} files` : "Checking for new logs…";
-  else if (s.error) $("status").textContent = "Scan failed: " + s.error;
-  else if (s.last) {
-    const at = new Date(s.last.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    $("status").textContent = s.last.files
-      ? `Updated ${at} · read ${s.last.files} changed log files, ${s.last.records.toLocaleString()} new model calls`
-      : `Up to date · checked ${at}`;
-  }
-}
-window.onScanProgress = updateStatus;
-window.onScanDone = async () => { await updateStatus(); await load(); };
-window.addEventListener("resize", () => state.data && renderChart());
-async function selectModel(model) {
-  state.model = model;
-  render();
-}
-$("table").addEventListener("click", e => {
-  const tr = e.target.closest("tr[data-model]"); if (!tr) return;
-  selectModel(state.model === tr.dataset.model ? null : tr.dataset.model);
-});
-document.addEventListener("keydown", e => { if (e.key === "Escape" && state.model) selectModel(null); });
-window.addEventListener("pywebviewready", async () => { window.pywebview.api.mark("pywebviewready"); await load(); await updateStatus(); });
-</script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

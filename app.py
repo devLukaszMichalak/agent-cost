@@ -16,7 +16,10 @@ import scanner  # noqa: E402
 T0 = time.time()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-UI = os.path.join(HERE, "ui", "index.html")
+# The page is built by Vite (`npm run build`) from ui/ into dist/. With AGENT_COST_DEV_URL set
+# (e.g. http://localhost:5173 while `npm run dev` runs) the window loads the dev server instead.
+UI = os.path.join(HERE, "dist", "index.html")
+DEV_URL = os.environ.get("AGENT_COST_DEV_URL")
 ICON = os.path.join(HERE, "assets", "agent-cost.ico")
 # Own taskbar identity, so the window gets its own button and icon instead of grouping under
 # Python. install.py puts the same ID on the shortcuts so a pinned icon matches the window.
@@ -85,11 +88,18 @@ def main():
     print(f"--- start {time.ctime()}")
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     api = Api()
-    # The page's modified time in the URL makes WebView2 reload it after an edit instead of
+    # The page's modified time in the URL makes WebView2 reload it after a rebuild instead of
     # serving its cached copy.
-    url = f"{UI}?v={int(os.path.getmtime(UI))}"
+    if DEV_URL:
+        page = {"url": DEV_URL}
+    elif os.path.isfile(UI):
+        page = {"url": f"{UI}?v={int(os.path.getmtime(UI))}"}
+    else:
+        page = {"html": "<body style='background:#121212;color:#eee;font:15px Segoe UI;padding:40px'>"
+                        "The page is not built yet. In the app folder run "
+                        "<code>npm install</code> and <code>npm run build</code>, then reopen.</body>"}
     api._window = webview.create_window(
-        "Agent Cost", url, js_api=api, width=1200, height=940, min_size=(900, 640),
+        "Agent Cost", **page, js_api=api, width=1200, height=940, min_size=(900, 640),
         background_color="#121212")
     api._window.events.loaded += lambda: api.rescan()
     webview.start(gui="edgechromium", private_mode=False,
