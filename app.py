@@ -1,4 +1,5 @@
 """Agent Cost: desktop window that scans agent logs on launch and shows API-equivalent cost."""
+import ctypes
 import os
 import sys
 import threading
@@ -12,13 +13,14 @@ import webview  # noqa: E402
 import report  # noqa: E402
 import scanner  # noqa: E402
 
-os.makedirs(scanner.DATA_DIR, exist_ok=True)
-_log = open(os.path.join(scanner.DATA_DIR, "app.log"), "a", encoding="utf8", buffering=1)
-sys.stdout = sys.stderr = _log
 T0 = time.time()
-print(f"--- start {time.ctime()}")
 
-UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui", "index.html")
+HERE = os.path.dirname(os.path.abspath(__file__))
+UI = os.path.join(HERE, "ui", "index.html")
+ICON = os.path.join(HERE, "assets", "agent-cost.ico")
+# Own taskbar identity, so the window gets its own button and icon instead of grouping under
+# Python. install.py puts the same ID on the shortcuts so a pinned icon matches the window.
+APP_ID = "AgentCost.App"
 
 
 class Api:
@@ -75,13 +77,18 @@ class Api:
 
 
 def main():
+    os.makedirs(scanner.DATA_DIR, exist_ok=True)
+    sys.stdout = sys.stderr = open(os.path.join(scanner.DATA_DIR, "app.log"), "a", encoding="utf8",
+                                   buffering=1)
+    print(f"--- start {time.ctime()}")
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     api = Api()
     api._window = webview.create_window(
         "Agent Cost", UI, js_api=api, width=1200, height=940, min_size=(900, 640),
         background_color="#121212")
     api._window.events.loaded += lambda: api.rescan()
     webview.start(gui="edgechromium", private_mode=False,
-                  storage_path=os.path.join(scanner.DATA_DIR, "webview"))
+                  storage_path=os.path.join(scanner.DATA_DIR, "webview"), icon=ICON)
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ pip install -r requirements.txt
 pythonw app.py
 ```
 
-To launch without a console window, create a shortcut that runs `pythonw.exe "<path>\app.py"`.
+To add Desktop and Start menu shortcuts that launch without a console window, run `python install.py`. The shortcuts use the app icon and share the window's taskbar ID, so a pinned icon and the running window are one taskbar button.
 
 ## Files
 
@@ -45,5 +45,7 @@ To launch without a console window, create a shortcut that runs `pythonw.exe "<p
 | `report.py` | Price lookup and summary queries |
 | `pbwire.py` | Minimal protobuf decoder for Antigravity data |
 | `ui/index.html` | The interface: plain HTML, CSS, JS and SVG charts |
+| `install.py` | Creates the Desktop and Start menu shortcuts |
+| `assets/agent-cost.ico` | App icon; `assets/make_icon.py` redraws it (needs Pillow) |
 
 Data and logs: `%LOCALAPPDATA%\AgentCost\` (`usage.db`, `rates.json`, `app.log`).
