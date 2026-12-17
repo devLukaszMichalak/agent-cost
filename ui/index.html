@@ -43,8 +43,10 @@
   #provs { margin-top: 18px; }
   #clearFilter { margin-top: 6px; font-size: 12px; color: var(--text-2); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; display: none; }
   h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
-  .chart-head { display: flex; align-items: center; justify-content: space-between; }
-  .legend { display: flex; gap: 14px; color: var(--text-2); font-size: 12.5px; }
+  .chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 6px; }
+  .chart-head h2 { flex: none; }
+  .legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; color: var(--text-2); font-size: 12.5px; }
+  .legend span { white-space: nowrap; }
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
   #chart { position: relative; height: 250px; }
   #chart svg { display: block; }
@@ -229,19 +231,25 @@ function niceMax(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
-// Each provider's models get shades of its hue, ranked by all-time cost so a model keeps
-// its color across periods: the top four get distinct shades, the rest share a muted one.
-const SHADES = {  // ordered so neighbours in a stack contrast
-  claude:      ["#e76624", "#fbc49c", "#9c4216", "#f5935a"],
-  codex:       ["#f2f2f2", "#8c8c8c", "#c9c9c9", "#5e5e5e"],
-  antigravity: ["#9887ef", "#d2cafa", "#6a55d6", "#b3a6f5"],
-  cursor:      ["#00a888", "#86e2ce", "#00705a", "#3fc4a6"],
+// Each provider's models get their own shade of its hue. The order comes from the server's
+// ranking (cost over the last 90 days), so a model keeps its color when the period changes and
+// the models in current use get the first, most distinct shades. Lists are ordered so
+// neighbours in a stack contrast; past the end of a list, shades repeat.
+const SHADES = {
+  claude:      ["#e76624", "#fbc49c", "#9c4216", "#f5935a", "#f2b33d", "#c9531a",
+                "#ffe3cc", "#d9472b", "#7a3412", "#e8a273"],
+  codex:       ["#f2f2f2", "#8c8c8c", "#c9c9c9", "#5e5e5e", "#b8c4d6", "#a89f91",
+                "#e3ddd2", "#6f7b8c", "#9fb3a6", "#4a4d52"],
+  antigravity: ["#9887ef", "#d2cafa", "#6a55d6", "#b3a6f5", "#c99cf0", "#7f8cf0",
+                "#ebe6ff", "#5546a8", "#a77be0", "#8f86b8"],
+  cursor:      ["#00a888", "#86e2ce", "#00705a", "#3fc4a6", "#5fcfd6", "#2e8f7a",
+                "#c2f2e6", "#0f8c9c", "#7bc49a", "#00595f"],
 };
-const OTHER_SHADE = { claude: "#5c2f1a", codex: "#3a3a3a", antigravity: "#3d3566", cursor: "#0e4a3d" };
 const shadeIndex = (model, provider) => (state.data?.ranks?.[provider] || []).indexOf(model);
 function modelColor(model, provider) {
+  const list = SHADES[provider] || SHADES.codex;
   const i = shadeIndex(model, provider);
-  return i >= 0 && i < 4 ? SHADES[provider][i] : (OTHER_SHADE[provider] || "#3a3a3a");
+  return i >= 0 ? list[i % list.length] : list[list.length - 1];
 }
 
 function chartSeries() {
@@ -251,14 +259,10 @@ function chartSeries() {
     return [{ name: state.model, color: modelColor(state.model, m?.provider), val: p => p.m?.[state.model] || 0 }];
   }
   if (state.provider) {  // one provider: stack its models in their shades
-    const ms = d.models.filter(m => m.provider === state.provider);
-    const ranked = i => (i = shadeIndex(i.model, i.provider)) >= 0 && i < 4;
-    const top = ms.filter(ranked).sort((x, y) => shadeIndex(x.model, x.provider) - shadeIndex(y.model, y.provider));
-    const rest = new Set(ms.filter(m => !ranked(m)).map(m => m.model));
-    const out = top.map(m => ({ name: m.model, color: modelColor(m.model, m.provider), val: p => p.m?.[m.model] || 0 }));
-    if (rest.size) out.push({ name: "Other models", color: OTHER_SHADE[state.provider],
-      val: p => Object.entries(p.m || {}).reduce((a, [k, v]) => a + (rest.has(k) ? v : 0), 0) });
-    return out;
+    const rank = m => { const i = shadeIndex(m.model, m.provider); return i < 0 ? Infinity : i; };
+    return d.models.filter(m => m.provider === state.provider && m.cost > 0)
+      .sort((x, y) => rank(x) - rank(y))
+      .map(m => ({ name: m.model, color: modelColor(m.model, m.provider), val: p => p.m?.[m.model] || 0 }));
   }
   return d.providers.map(p => ({ name: p.name, color: COLORS[p.id], val: x => x[p.id] || 0 }));
 }

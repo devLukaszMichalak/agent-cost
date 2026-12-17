@@ -83,8 +83,11 @@ def main():
     print(f"--- start {time.ctime()}")
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     api = Api()
+    # The page's modified time in the URL makes WebView2 reload it after an edit instead of
+    # serving its cached copy.
+    url = f"{UI}?v={int(os.path.getmtime(UI))}"
     api._window = webview.create_window(
-        "Agent Cost", UI, js_api=api, width=1200, height=940, min_size=(900, 640),
+        "Agent Cost", url, js_api=api, width=1200, height=940, min_size=(900, 640),
         background_color="#121212")
     api._window.events.loaded += lambda: api.rescan()
     webview.start(gui="edgechromium", private_mode=False,
