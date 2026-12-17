@@ -28,14 +28,16 @@ class Api:
         self._window = None
         self._status = {"scanning": False, "done": 0, "total": 0, "last": None, "error": None}
 
-    def get_summary(self, days=None, provider=None, model=None):
+    def get_summary(self, days=None, provider=None, model=None, hourly=False, today=False):
         t = time.time()
         db = scanner.connect()
         try:
-            return report.summary(db, days or None, provider or None, model or None)
+            return report.summary(db, days or None, provider or None, model or None, bool(hourly),
+                                  bool(today))
         finally:
             db.close()
-            print(f"summary days={days} {time.time() - t:.3f}s (t+{time.time() - T0:.2f}s)")
+            print(f"summary days={days} hourly={bool(hourly)} today={bool(today)} "
+                  f"{time.time() - t:.3f}s (t+{time.time() - T0:.2f}s)")
 
     def mark(self, what):
         print(f"ui {what} at t+{time.time() - T0:.2f}s")

@@ -120,11 +120,17 @@ def model_ranks(db, recent_days=90):
     return dict(ranks)
 
 
-def summary(db, days=None, provider=None, model=None):
+def summary(db, days=None, provider=None, model=None, hourly=None, today=False):
+    """Hourly views (24h always, 7 days on request) cover the last days*24 hours by clock hour;
+    `today` covers 00:00-24:00 of the current day by hour; daily views cover whole calendar days."""
     now = dt.datetime.now()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    hourly = today or (bool(days) and (hourly or days == 1))
     where, args = [], []
-    if days == 1:
-        where.append("ts >= ?"); args.append(int((time.time() - 86400) * 1000))
+    if today:
+        where.append("ts >= ?"); args.append(int(midnight.timestamp() * 1000))
+    elif hourly:
+        where.append("ts >= ?"); args.append(int((time.time() - days * 86400) * 1000))
     elif days:
         where.append("day >= ?"); args.append((now.date() - dt.timedelta(days=days - 1)).isoformat())
     if provider:
@@ -133,8 +139,10 @@ def summary(db, days=None, provider=None, model=None):
         where.append("model = ?"); args.append(model)
     w = ("WHERE " + " AND ".join(where)) if where else ""
 
-    q = f"""SELECT provider, model, speed, geo, day, {', '.join(f'sum({f})' for f in FIELDS)}
-            FROM usage {w} GROUP BY provider, model, speed, geo, day"""
+    # Hourly views are bucketed by local clock hour ("2026-12-17T14"), the others by day.
+    bucket = "strftime('%Y-%m-%dT%H', ts / 1000, 'unixepoch', 'localtime')" if hourly else "day"
+    q = f"""SELECT provider, model, speed, geo, {bucket}, {', '.join(f'sum({f})' for f in FIELDS)}
+            FROM usage {w} GROUP BY 1, 2, 3, 4, 5"""
     prov = defaultdict(lambda: {"cost": 0.0, "tokens": 0})
     daily = defaultdict(lambda: defaultdict(float))
     daily_m = defaultdict(lambda: defaultdict(float))
@@ -170,18 +178,22 @@ def summary(db, days=None, provider=None, model=None):
     sess = dict(db.execute(f"SELECT provider, count(DISTINCT session) FROM usage {w} GROUP BY provider", args).fetchall())
     total = sum(p["cost"] for p in prov.values())
 
-    # continuous day axis
-    if days:
-        start = now.date() - dt.timedelta(days=max(days, 1) - 1)
+    # continuous axis: today's 24 hours, every clock hour the last days*24 hours touch
+    # (25 for 24h), or every day
+    if today:
+        keys = [f"{midnight:%Y-%m-%d}T{h:02d}" for h in range(24)]
+    elif hourly:
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        keys = [(hour - dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H") for h in range(days * 24, -1, -1)]
     else:
-        first = db.execute("SELECT min(day) FROM usage").fetchone()[0]
-        start = dt.date.fromisoformat(first) if first else now.date()
-    series, d = [], start
-    while d <= now.date():
-        k = d.isoformat()
-        series.append({"day": k, **{p: round(daily[k].get(p, 0.0), 4) for p in PROVIDERS},
-                       "m": {m: round(v, 4) for m, v in daily_m[k].items() if v}})
-        d += dt.timedelta(days=1)
+        if days:
+            start = now.date() - dt.timedelta(days=max(days, 1) - 1)
+        else:
+            first = db.execute("SELECT min(day) FROM usage").fetchone()[0]
+            start = dt.date.fromisoformat(first) if first else now.date()
+        keys = [(start + dt.timedelta(days=i)).isoformat() for i in range((now.date() - start).days + 1)]
+    series = [{"day": k, **{p: round(daily[k].get(p, 0.0), 4) for p in PROVIDERS},
+               "m": {m: round(v, 4) for m, v in daily_m[k].items() if v}} for k in keys]
 
     meta = db.execute("SELECT count(*), min(day), max(ts) FROM usage").fetchone()
     return {
@@ -193,6 +205,7 @@ def summary(db, days=None, provider=None, model=None):
             for p in PROVIDERS if prov[p]["tokens"] or sess.get(p)
         ],
         "daily": series,
+        "bucket": "hour" if hourly else "day",
         "totals": {
             "processed": sum(tot.values()), "cacheRead": tot["cache_read"],
             "cacheWrite": tot["cache_write_5m"] + tot["cache_write_1h"],
