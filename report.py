@@ -15,7 +15,7 @@ from scanner import DATA_DIR, HOME
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 RATES_CACHE = os.path.join(DATA_DIR, "rates.json")
 T3_RATES = os.path.join(HOME, ".t3", "userdata", "usage-model-rates.json")
-PROVIDERS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "cursor": "Cursor"}
+PROVIDERS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "cursor": "Cursor / Grok Build"}
 
 _rates = None
 
@@ -61,6 +61,7 @@ def lookup(model):
     bases = [model, re.sub(r"-\d{8}$", "", model), re.sub(r"-(high|medium|low|thinking)$", "", model)]
     for b in bases:
         for cand in (b, "anthropic/" + b, "openai/" + b, "gemini/" + b, "vertex_ai/" + b, "xai/" + b):
+            cand = r.get(cand, {}).get("alias_of", cand)
             if cand in r and "input_cost_per_token" in r[cand]:
                 return r[cand]
     return None

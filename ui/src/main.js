@@ -10,7 +10,7 @@ echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRendere
 // (00:00-24:00 by hour).
 const PERIODS = [["Today", "today"], ["24h", "1"], ["7d hourly", "7h"], ["7 days", "7"], ["30 days", "30"], ["90 days", "90"], ["1 year", "365"], ["All", "0"]];
 const COLORS = { claude: "var(--claude)", codex: "var(--codex)", antigravity: "var(--antigravity)", cursor: "var(--cursor)" };
-const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
+const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor / Grok Build" };
 const state = {
   period: PERIODS.some(p => p[1] === localStorage.days) ? localStorage.days : "90",
   chartType: localStorage.chartType === "line" ? "line" : "bar",

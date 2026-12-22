@@ -8,8 +8,9 @@ Supported agents:
 |---|---|
 | Claude Code | `~/.claude/projects/**/*.jsonl` |
 | Codex | `~/.codex/sessions/**` and `~/.codex/archived_sessions` (`.jsonl` and `.jsonl.zst`) |
-| Antigravity | `~/.gemini/antigravity/conversations/*.db` |
+| Antigravity | `~/.gemini/antigravity*/conversations/*.db`, and T3 Code's own copy in `~/.t3/userdata/providers/antigravity/` |
 | Cursor | `%APPDATA%/Cursor/User/globalStorage/state.vscdb` (it keeps only partial data locally) |
+| Grok Build | `~/.grok/agent-host-daemon/daemon.log` (shown together with Cursor, which runs it) |
 
 ## What it shows
 

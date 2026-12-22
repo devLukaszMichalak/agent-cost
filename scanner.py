@@ -10,6 +10,7 @@ import glob
 import io
 import json
 import os
+import re
 import sqlite3
 import threading
 
@@ -159,14 +160,25 @@ def parse_antigravity(path):
     import pbwire
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        step_ts = {}
+        step_ts, step_usage = {}, []
         for idx, meta in db.execute("SELECT idx, metadata FROM steps"):
             m = pbwire.try_msg(meta) or {}
             t = pbwire.try_msg((m.get(1) or [b""])[0]) or {}
             if t.get(1):
                 step_ts[idx] = t[1][0] + t.get(2, [0])[0] / 1e9
+            u = pbwire.try_msg(((pbwire.try_msg((m.get(28) or [b""])[0]) or {}).get(2) or [b""])[0])
+            if u and u.get(7) and idx in step_ts:
+                step_usage.append((idx, u))
         cascade = os.path.basename(path).split(".")[0]
-        rows = []
+        rows, seen, models = [], set(), []
+        n = lambda u, f: (u.get(f) or [0])[0]
+
+        def add(u, rid, session, ts, model):
+            seen.add(rid)
+            rows.append((f"antigravity:{cascade}:{rid}", "antigravity", session, int(ts * 1000),
+                         dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d"), model, "standard", None,
+                         n(u, 2), n(u, 5), 0, 0, n(u, 3), n(u, 9)))
+
         for (blob,) in db.execute("SELECT data FROM gen_metadata"):
             top = pbwire.try_msg(blob) or {}
             g = pbwire.try_msg((top.get(1) or [b""])[0]) or {}
@@ -184,13 +196,17 @@ def parse_antigravity(path):
             if base is None:
                 continue
             dur = pbwire.try_msg((g.get(11) or [b""])[0]) or {}
-            ts = base + (dur.get(1, [0])[0])
-            d = dt.datetime.fromtimestamp(ts)
             rid = u[7][0].decode("utf8", "replace") if u.get(7) else kv.get("request_id")
-            n = lambda f: (u.get(f) or [0])[0]
-            rows.append((f"antigravity:{cascade}:{rid}", "antigravity", kv.get("cascade_id", cascade),
-                         int(ts * 1000), d.strftime("%Y-%m-%d"), model, "standard", None,
-                         n(2), n(5), 0, 0, n(3), n(9)))
+            add(u, rid, kv.get("cascade_id", cascade), base + (dur.get(1, [0])[0]), model)
+            if model:
+                models.append((step, n(u, 6), model))
+        # A few calls are recorded only on their step, without a model name. Assume the model
+        # used closest to that step on the same backend (field 6).
+        for idx, u in step_usage:
+            rid = u[7][0].decode("utf8", "replace")
+            if rid not in seen:
+                near = min((x for x in models if x[1] == n(u, 6)), key=lambda x: abs(x[0] - idx), default=None)
+                add(u, rid, cascade, step_ts[idx], near and near[2])
         return rows
     finally:
         db.close()
@@ -240,12 +256,53 @@ def parse_cursor(path):
         db.close()
 
 
+# ---------- Grok Build (Cursor's newer agent; token counts are only in its daemon log) ----------
+
+GROK_ROOT = os.path.join(HOME, ".grok", "agent-host-daemon")
+GROK_CALL = re.compile(r'^(\S+Z) .*Setting token details for client token ring.*modelName: "([^"]+)".*'
+                       r'inputTokens: (\d+), outputTokens: (\d+), cacheReadTokens: (\d+), cacheWriteTokens: (\d+)')
+
+
+def parse_grok(path):
+    # The log does not name the session, so match each call to the session active at that time.
+    sessions = []
+    for p in glob.glob(os.path.join(GROK_ROOT, "sessions", "*", "meta.json")):
+        try:
+            with open(p, encoding="utf8") as fh:
+                o = json.load(fh)
+            sessions.append((o["createdAtMs"], o["updatedAtMs"], o["sessionId"]))
+        except (OSError, ValueError, KeyError):
+            continue
+    rows = []
+    with open(path, encoding="utf8", errors="replace") as fh:
+        for line in fh:
+            m = GROK_CALL.match(line)
+            if not m:
+                continue
+            ts, day = _ts(m[1])
+            inp, out, cached, written = map(int, m.groups()[2:])
+            session = max((s for s in sessions if s[0] <= ts <= s[1]), default=(0, 0, "grok-build"))[2]
+            rows.append((f"grok:{m[1]}:{inp}:{out}", "cursor", session, ts, day, m[2], "standard", None,
+                         max(0, inp - cached - written), cached, written, 0, out, 0))
+    return rows
+
+
+DB_STATE = '{"v": 2}'  # raise when a database parser changes, so unchanged files are read once more
+
+
 def _db_sources():
-    """Whole-database sources: re-read when the db or its WAL changes; upserts dedupe."""
-    out = [(p, parse_antigravity) for p in glob.glob(os.path.join(HOME, ".gemini", "antigravity", "conversations", "*.db"))]
+    """Sources read whole: re-read when the file (or a database's WAL) changes; upserts dedupe."""
+    # Antigravity itself (IDE and CLI), then the private copy T3 Code runs, which has its own home per account.
+    out = [(p, parse_antigravity) for pattern in (
+        os.path.join(HOME, ".gemini", "antigravity*", "conversations", "*.db"),
+        os.path.join(HOME, ".t3", "userdata", "providers", "antigravity", "*", "antigravity*", "conversations", "*.db"),
+    ) for p in glob.glob(pattern)]
     cursor_db = os.path.join(os.environ.get("APPDATA", ""), "Cursor", "User", "globalStorage", "state.vscdb")
     if os.path.exists(cursor_db):
         out.append((cursor_db, parse_cursor))
+    grok_log = os.path.join(GROK_ROOT, "daemon.log")
+    if os.path.exists(grok_log):
+        out.append((grok_log, parse_grok))
     return out
 
 
@@ -323,7 +380,7 @@ def scan(db, progress=None):
         for path, parser in _db_sources():
             size, mtime = _db_stat(path)
             prev = known.get(path)
-            if prev and prev[0] == size and prev[1] == mtime:
+            if prev and prev[0] == size and prev[1] == mtime and prev[3] == DB_STATE:
                 continue
             try:
                 rows = parser(path)
@@ -331,7 +388,7 @@ def scan(db, progress=None):
                 print("skip", path, e)
                 continue
             db.executemany(UPSERT, rows)
-            db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)", (path, size, mtime, 0, "{}"))
+            db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)", (path, size, mtime, 0, DB_STATE))
             db.commit()
             todo.append(path)
         added = db.execute("SELECT count(*) FROM usage").fetchone()[0] - rows_before
