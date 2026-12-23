@@ -1,6 +1,7 @@
 {
   "name": "agent-cost",
   "private": true,
+  "license": "MIT",
   "description": "The Agent Cost window's page. `npm run build` bundles ui/ into dist/, which app.py loads.",
   "type": "module",
   "scripts": {

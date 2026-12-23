@@ -120,3 +120,7 @@ python app.py
 | `install.py` | Creates the shortcuts |
 | `assets/make_icon.py` | Redraws the app icon (needs Pillow) |
 | `docs/make_screenshots.py` | Retakes the screenshots above with sample data (needs Edge and a built page) |
+
+## License
+
+[MIT](LICENSE)
