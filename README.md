@@ -21,6 +21,8 @@ The amounts are **estimates at pay-as-you-go API prices**. If you use a subscrip
 - **Filters:** click an agent to see only its models, or click a model to chart it alone. Press `Esc` to clear the model.
 - **Token details:** cache reads and writes, uncached input, output, and how much caching saved you.
 - **Breakdown by model or by month.**
+- **Insights:** a forecast for this month, cost by project, cost per 100 calls for each model, a calendar of the past year, the hours you work, and records such as your busiest day.
+- **3D views:** your year as a skyline, your work week as towers, your models on a timeline and a map, and your projects as a galaxy with sessions in orbit.
 - **History that lasts:** usage stays saved after an agent deletes its old logs. Claude Code does that after 30 days by default.
 - **Quick updates:** each launch reads only what is new. **Rescan** does the same while the app is open.
 
@@ -35,6 +37,28 @@ The amounts are **estimates at pay-as-you-go API prices**. If you use a subscrip
 ### All time, by month
 
 ![All-time view with weekly bars and a table of cost per agent for each month](docs/months.png)
+
+### Insights
+
+![Insights tab with records, a monthly forecast, cost by project, cost per 100 calls, a calendar of daily cost, and cost by weekday and hour](docs/insights.png)
+
+A project is the Git repository a session ran in, or its folder if there is no repository. Older Cursor sessions have no folder, so they can't be matched to a project.
+
+The forecast assumes that each remaining day of the month costs what that weekday averaged over the past four weeks. Agent hours count every five minutes in which a session made a call. Words written are estimated from output tokens, without the models' thinking.
+
+### 3D
+
+![Project galaxy: each project is a blue sphere with its sessions around it, colored by agent](docs/3d-galaxy.png)
+
+![Model timeline: one row per model with its cost per week, newest model in front](docs/3d-models.png)
+
+![Model map: models placed by context per call, output per call and cost per 100 calls](docs/3d-map.png)
+
+![Year skyline: one tower per day, taller for more expensive days](docs/3d-year.png)
+
+![Work week: one tower per weekday and hour](docs/3d-week.png)
+
+Drag to turn, scroll to zoom, and hover for details. The timeline shows your 12 most expensive models, and the map leaves out models with fewer than 20 calls.
 
 ## Install
 
@@ -73,15 +97,15 @@ Cursor and Grok Build are shown as one entry, because the Cursor app runs Grok B
 
 ## How it works
 
-1. **Scan.** The app looks for new log data and remembers how far it has read, so later scans are short.
-2. **Store.** Each model call is saved once, under a unique key, in a local SQLite database. It holds token counts, not dollars.
+1. **Scan.** The app looks for new log data and remembers how far it has read, so later scans are short. After an update it may read all logs once more, which can take several seconds.
+2. **Store.** Each model call is saved once, under a unique key, in a local SQLite database. It holds token counts and project folders, not your conversations or dollar amounts.
 3. **Price.** Costs are worked out when you open a view, using [LiteLLM's price table](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json). When a price changes, your whole history is priced again at the new rate.
 
-Models without a listed price are left out of the total and named at the bottom of the window with their token counts.
+Models without a listed price are left out of the total and named at the bottom of the Overview with their token counts.
 
 ## Privacy
 
-Your usage data stays on your computer. The app's only download is the public price table, at most once a day. It never sends logs, token counts or costs anywhere.
+Your usage data stays on your computer. The app's only download is the public price table, at most once a day. It never sends logs, token counts, costs or project names anywhere.
 
 Everything is kept in `%LOCALAPPDATA%\AgentCost\`:
 
@@ -96,11 +120,12 @@ Everything is kept in `%LOCALAPPDATA%\AgentCost\`:
 
 - **"The page is not built yet":** run `npm install` and `npm run build` in the app folder, then reopen the app.
 - **An agent is missing or too low:** press **Rescan**, then check the coverage table above.
+- **The 3D tab says 3D graphics are not available:** it needs WebGL, so update your graphics driver. The other tabs work without it.
 - **The window doesn't open:** look at the end of `%LOCALAPPDATA%\AgentCost\app.log`. If nothing was logged, run `python app.py` in a terminal, which shows errors such as a missing package.
 
 ## Development
 
-The window is [pywebview](https://pywebview.flowrl.com) (Edge WebView2) and the logic is Python. The page is plain JavaScript with [ECharts](https://echarts.apache.org), bundled by [Vite](https://vite.dev).
+The window is [pywebview](https://pywebview.flowrl.com) (Edge WebView2) and the logic is Python. The page is plain JavaScript with [ECharts](https://echarts.apache.org) and [three.js](https://threejs.org), bundled by [Vite](https://vite.dev).
 
 For live reload while you edit the page, run `npm run dev`, then start the app from a second PowerShell window:
 
@@ -115,7 +140,10 @@ python app.py
 | `scanner.py` | Reads each agent's logs into SQLite |
 | `pbwire.py` | Small protobuf decoder for Antigravity's data |
 | `report.py` | Price lookup and summaries |
-| `ui/index.html`, `ui/src/main.js` | Page layout, styles, logic and charts |
+| `ui/index.html` | Page layout and styles |
+| `ui/src/main.js`, `ui/src/insights.js` | The Overview and Insights tabs |
+| `ui/src/space.js` | The 3D tab, loaded when it is first opened |
+| `ui/src/format.js` | Names, colors, number formats and hover boxes the tabs share |
 | `vite.config.js`, `package.json` | Build of `ui/` into `dist/` |
 | `install.py` | Creates the shortcuts |
 | `assets/make_icon.py` | Redraws the app icon (needs Pillow) |

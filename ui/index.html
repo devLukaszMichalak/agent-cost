@@ -10,6 +10,8 @@
     --text: #efefef; --text-2: #9c9c9c; --text-3: #6e6e6e;
     --claude: #e76624; --codex: #e8e8e8; --antigravity: #9887ef; --cursor: #00a888;
     --t-input: #8a8a8a; --t-read: #4a4a4a; --t-write: #b8b8b8; --t-output: #efefef;
+    /* all agents together, low to high; blue because no agent uses it */
+    --heat-0: #1d1d1d; --heat-1: #0e3d7e; --heat-2: #1b64be; --heat-3: #519ced; --heat-4: #b6d5f8;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -18,7 +20,9 @@
   header { display: flex; align-items: center; gap: 16px; padding: 14px 28px;
            border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
   header h1 { font-size: 15px; font-weight: 600; margin: 0; }
-  #status { color: var(--text-2); font-size: 12.5px; flex: 1; }
+  header h1, header .seg, header .btn { flex: none; }
+  #status { color: var(--text-2); font-size: 12.5px; flex: 1; min-width: 0;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
   .seg button { background: none; border: 0; color: var(--text-2); padding: 5px 11px; border-radius: 6px;
                 font: inherit; font-size: 13px; cursor: pointer; }
@@ -86,17 +90,47 @@
   .chip button:hover { color: var(--text); }
   footer { margin-top: 28px; color: var(--text-3); font-size: 12px; }
   footer code { color: var(--text-2); }
+  .note { color: var(--text-2); font-size: 12.5px; margin: -6px 0 12px; }
+  .tile .d { color: var(--text-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #records { grid-template-columns: repeat(4, 1fr); row-gap: 22px; }
+  .proj .b i.rest { opacity: .4; }
+  #space { max-width: none; padding: 16px 28px; display: flex; flex-direction: column; height: calc(100vh - 63px); min-height: 480px; }
+  .stage-head { display: flex; align-items: center; gap: 18px; min-height: 32px; }
+  .stage-head .seg, .stage-head .btn { flex: none; }
+  .stage-head .note { margin: 0; flex: 1; }
+  #stage { position: relative; flex: 1; min-height: 0; margin-top: 8px; }
+  #stage canvas { display: block; position: absolute; inset: 0; cursor: grab; touch-action: none; }
+  #stage canvas:active { cursor: grabbing; }
+  @media (max-width: 1040px) { header { gap: 12px; padding: 14px 20px; } header .seg button { padding: 5px 8px; } }
+  .proj { display: grid; grid-template-columns: 200px 1fr 84px; gap: 14px; align-items: center;
+          padding: 6px 8px; margin: 0 -8px; border-radius: 6px; }
+  .proj:hover { background: var(--surface); }
+  .proj .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proj .b { display: flex; gap: 2px; height: 14px; }
+  .proj .b i { height: 100%; min-width: 1px; }
+  .proj .b i:last-child { border-radius: 0 4px 4px 0; }
+  .proj .c { text-align: right; font-weight: 600; }
+  .link { margin-top: 8px; font: inherit; font-size: 12.5px; color: var(--text-2); background: none; border: 0; padding: 0;
+          cursor: pointer; text-decoration: underline; }
+  .link:hover { color: var(--text); }
+  .heat { display: block; }
+  .heat text { fill: var(--text-3); font-size: 11px; }
+  .heat rect:hover { stroke: var(--text); stroke-width: 1.5; }
+  #hover { position: fixed; display: none; pointer-events: none; z-index: 10; background: #222; border: 1px solid #333;
+           border-radius: 8px; box-shadow: 0 6px 18px #0008; padding: 8px 10px; font-size: 12.5px; min-width: 130px; }
+  [hidden] { display: none !important; }
   .empty { color: var(--text-2); padding: 80px 0; text-align: center; }
 </style>
 </head>
 <body>
 <header>
   <h1>Agent Cost</h1>
+  <div class="seg" id="tabs" role="group" aria-label="View"><button data-v="overview">Overview</button><button data-v="insights">Insights</button><button data-v="3d">3D</button></div>
   <div id="status">Starting…</div>
   <div class="seg" id="periods" role="group" aria-label="Period"></div>
   <button class="btn" id="rescan">Rescan</button>
 </header>
-<main id="main">
+<main id="overview">
   <div class="top">
     <div>
       <div class="hero num" id="total">—</div>
@@ -131,6 +165,54 @@
   </section>
   <footer id="footer"></footer>
 </main>
+
+<main id="insights" hidden>
+  <div class="tiles" id="records"></div>
+
+  <section>
+    <h2 id="forecastTitle"></h2>
+    <p class="note" id="forecastNote"></p>
+    <div id="forecast"></div>
+  </section>
+
+  <section>
+    <h2>Cost by project</h2>
+    <div id="projects"></div>
+    <div class="keys" id="projectKeys"></div>
+  </section>
+
+  <section>
+    <h2>Cost per 100 calls</h2>
+    <p class="note">Your most used models. Calls with more context cost more, so this also reflects how you use each model.</p>
+    <div id="per100"></div>
+    <div class="keys" id="per100Keys"></div>
+  </section>
+
+  <section>
+    <h2>Activity calendar</h2>
+    <p class="note">Cost per day over the past year, whichever period is selected.</p>
+    <div id="calendar"></div>
+    <div class="keys" id="calendarKeys"></div>
+  </section>
+
+  <section>
+    <h2>When you work</h2>
+    <p class="note" id="hoursNote"></p>
+    <div id="hours"></div>
+    <div class="keys" id="hoursKeys"></div>
+  </section>
+</main>
+
+<main id="space" hidden>
+  <div class="stage-head">
+    <div class="seg" id="scenes" role="group" aria-label="3D view"><button data-s="year">Year skyline</button><button data-s="week">Work week</button><button data-s="models">Model timeline</button><button data-s="map">Model map</button><button data-s="galaxy">Project galaxy</button></div>
+    <p class="note" id="stageNote"></p>
+    <button class="btn" id="stageReset">Reset view</button>
+  </div>
+  <div id="stage"></div>
+  <div class="keys" id="stageKeys"></div>
+</main>
+<div id="hover" class="tip"></div>
 
 <script type="module" src="./src/main.js"></script>
 </body>

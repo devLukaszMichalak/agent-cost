@@ -42,6 +42,15 @@ class Api:
             print(f"summary days={days} hourly={bool(hourly)} today={bool(today)} "
                   f"{time.time() - t:.3f}s (t+{time.time() - T0:.2f}s)")
 
+    def get_insights(self, days=None, hourly=False, today=False):
+        t = time.time()
+        db = scanner.connect()
+        try:
+            return report.insights(db, days or None, bool(hourly), bool(today))
+        finally:
+            db.close()
+            print(f"insights days={days} {time.time() - t:.3f}s (t+{time.time() - T0:.2f}s)")
+
     def mark(self, what):
         print(f"ui {what} at t+{time.time() - T0:.2f}s")
 

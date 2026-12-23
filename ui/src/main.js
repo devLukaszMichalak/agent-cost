@@ -3,27 +3,22 @@ import * as echarts from "echarts/core";
 import { BarChart, LineChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
+import { $, COLORS, NAMES, esc, fmtDay, hideTip, modelShade, tok, usd, usdShort } from "./format.js";
+import { renderInsights } from "./insights.js";
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 // Period ids: number of days, "h" suffix for hourly bars (24h is always hourly), or "today"
 // (00:00-24:00 by hour).
 const PERIODS = [["Today", "today"], ["24h", "1"], ["7d hourly", "7h"], ["7 days", "7"], ["30 days", "30"], ["90 days", "90"], ["1 year", "365"], ["All", "0"]];
-const COLORS = { claude: "var(--claude)", codex: "var(--codex)", antigravity: "var(--antigravity)", cursor: "var(--cursor)" };
-const NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor / Grok Build" };
 const state = {
   period: PERIODS.some(p => p[1] === localStorage.days) ? localStorage.days : "90",
   chartType: localStorage.chartType === "line" ? "line" : "bar",
   provider: null, model: null, mode: "model", data: null,
+  view: ["insights", "3d"].includes(localStorage.view) ? localStorage.view : "overview", insights: null,
 };
 
-const $ = id => document.getElementById(id);
-const usd = v => "$" + (v ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const usdShort = v => v >= 1000 ? "$" + +(v / 1000).toFixed(v >= 10000 ? 0 : 1) + "k" : "$" + +v.toFixed(v >= 10 ? 1 : 2);
-const tok = v => v >= 1e9 ? (v / 1e9).toFixed(2) + "B" : v >= 1e6 ? (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + "M" : v >= 1e3 ? (v / 1e3).toFixed(1) + "K" : String(v);
 const pct = v => (v * 100).toFixed(1) + "%";
-const fmtDay = (s, opts = { month: "short", day: "numeric" }) => new Date(s + "T12:00:00").toLocaleDateString("en-US", opts);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 // ECharts draws on a canvas, which cannot read CSS variables: resolve them first.
 const cssVar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const resolveColor = c => c.startsWith("var(") ? cssVar(c.slice(4, -1)) : c;
@@ -36,6 +31,24 @@ $("periods").onclick = e => {
   [...$("periods").children].forEach(x => x.setAttribute("aria-pressed", x === b));
   load();
 };
+let space = null;  // the 3D tab's module; three.js is large, so it is loaded when first needed
+// Overview / Insights / 3D
+function showView() {
+  [...$("tabs").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.v === state.view));
+  $("overview").hidden = state.view !== "overview";
+  $("insights").hidden = state.view !== "insights";
+  $("space").hidden = state.view !== "3d";
+  if (state.view !== "3d") space?.stop();
+  hideTip();
+}
+$("tabs").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.view = localStorage.view = b.dataset.v;
+  showView();
+  scrollTo(0, 0);
+  load();
+};
+showView();
 // bar / line toggle
 [...$("chartType").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.t === state.chartType));
 $("chartType").onclick = e => {
@@ -55,9 +68,17 @@ $("clearFilter").onclick = () => { state.provider = null; load(); };
 
 async function load() {
   const t0 = performance.now();
-  const today = state.period === "today";
-  state.data = await window.pywebview.api.get_summary(today ? 1 : parseInt(state.period), state.provider,
-                                                      null, state.period.endsWith("h"), today);
+  const today = state.period === "today", days = today ? 1 : parseInt(state.period), hourly = state.period.endsWith("h");
+  if (state.view !== "overview") {
+    const view = state.view;
+    state.insights = await window.pywebview.api.get_insights(days, hourly, today);
+    if (view === "3d") space ??= await import("./space.js");
+    if (view !== state.view) return;  // switched tabs meanwhile
+    view === "3d" ? space.render(state.insights) : renderInsights(state.insights);
+    window.pywebview.api.mark(`${view} period=${state.period}: ${(performance.now() - t0).toFixed(0)}ms`);
+    return;
+  }
+  state.data = await window.pywebview.api.get_summary(days, state.provider, null, hourly, today);
   if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
   const t1 = performance.now();
   render();
@@ -129,26 +150,8 @@ function niceMax(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
 }
 
-// Each provider's models get their own shade of its hue. The order comes from the server's
-// ranking (cost over the last 90 days), so a model keeps its color when the period changes and
-// the models in current use get the first, most distinct shades. Lists are ordered so
-// neighbours in a stack contrast; past the end of a list, shades repeat.
-const SHADES = {
-  claude:      ["#e76624", "#fbc49c", "#9c4216", "#f5935a", "#f2b33d", "#c9531a",
-                "#ffe3cc", "#d9472b", "#7a3412", "#e8a273"],
-  codex:       ["#f2f2f2", "#8c8c8c", "#c9c9c9", "#5e5e5e", "#b8c4d6", "#a89f91",
-                "#e3ddd2", "#6f7b8c", "#9fb3a6", "#4a4d52"],
-  antigravity: ["#9887ef", "#d2cafa", "#6a55d6", "#b3a6f5", "#c99cf0", "#7f8cf0",
-                "#ebe6ff", "#5546a8", "#a77be0", "#8f86b8"],
-  cursor:      ["#00a888", "#86e2ce", "#00705a", "#3fc4a6", "#5fcfd6", "#2e8f7a",
-                "#c2f2e6", "#0f8c9c", "#7bc49a", "#00595f"],
-};
 const shadeIndex = (model, provider) => (state.data?.ranks?.[provider] || []).indexOf(model);
-function modelColor(model, provider) {
-  const list = SHADES[provider] || SHADES.codex;
-  const i = shadeIndex(model, provider);
-  return i >= 0 ? list[i % list.length] : list[list.length - 1];
-}
+const modelColor = (model, provider) => modelShade(state.data?.ranks, model, provider);
 
 function chartSeries() {
   const d = state.data;
@@ -209,6 +212,7 @@ function renderChart() {
     return;
   }
   chart ??= echarts.init($("plot"));
+  chart.resize();  // the window may have changed size while Insights was open
 
   const isLine = state.chartType === "line";
   const colors = series.map(s => resolveColor(s.color));
@@ -287,7 +291,10 @@ async function updateStatus() {
 }
 window.onScanProgress = updateStatus;
 window.onScanDone = async () => { await updateStatus(); await load(); };
-window.addEventListener("resize", () => chart?.resize());
+window.addEventListener("resize", () => {
+  if (state.view === "insights") { if (state.insights) renderInsights(state.insights); }
+  else if (state.view === "overview") chart?.resize();
+});
 function selectModel(model) {
   state.model = model;
   render();

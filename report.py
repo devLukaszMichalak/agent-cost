@@ -2,6 +2,7 @@
 
 Costs are computed at read time, so a price-table update re-prices all history.
 """
+import calendar as cal
 import datetime as dt
 import json
 import os
@@ -121,19 +122,26 @@ def model_ranks(db, recent_days=90):
     return dict(ranks)
 
 
+def _period(days, hourly, today):
+    """WHERE conditions for a period: today from 00:00, the last days*24 hours for hourly views,
+    otherwise whole calendar days."""
+    now = dt.datetime.now()
+    if today:
+        return ["ts >= ?"], [int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)]
+    if days and (hourly or days == 1):
+        return ["ts >= ?"], [int((time.time() - days * 86400) * 1000)]
+    if days:
+        return ["day >= ?"], [(now.date() - dt.timedelta(days=days - 1)).isoformat()]
+    return [], []
+
+
 def summary(db, days=None, provider=None, model=None, hourly=None, today=False):
     """Hourly views (24h always, 7 days on request) cover the last days*24 hours by clock hour;
     `today` covers 00:00-24:00 of the current day by hour; daily views cover whole calendar days."""
     now = dt.datetime.now()
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    where, args = _period(days, hourly, today)
     hourly = today or (bool(days) and (hourly or days == 1))
-    where, args = [], []
-    if today:
-        where.append("ts >= ?"); args.append(int(midnight.timestamp() * 1000))
-    elif hourly:
-        where.append("ts >= ?"); args.append(int((time.time() - days * 86400) * 1000))
-    elif days:
-        where.append("day >= ?"); args.append((now.date() - dt.timedelta(days=days - 1)).isoformat())
     if provider:
         where.append("provider = ?"); args.append(provider)
     if model:
@@ -223,4 +231,137 @@ def summary(db, days=None, provider=None, model=None, hourly=None, today=False):
         "ranks": model_ranks(db),
         "meta": {"records": meta[0], "firstDay": meta[1], "dataDir": DATA_DIR,
                  "lastRecord": meta[2], "ratesModels": len(rates())},
+    }
+
+
+def _costs(db, columns, where=(), args=()):
+    """Yield (columns..., cost, cache savings) for priced usage grouped by provider and `columns`."""
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    n = len(columns)
+    q = f"""SELECT provider, model, speed, geo, {', '.join(columns)}, {', '.join(f'sum({f})' for f in FIELDS)}
+            FROM usage {w} GROUP BY provider, model, speed, geo, {', '.join(columns)}"""
+    for row in db.execute(q, args):
+        c = price(row[0], row[1], row[2], row[3], dict(zip(FIELDS, row[4 + n:])))
+        if c:
+            yield (row[0], *row[4:4 + n], c["input"] + c["cacheRead"] + c["cacheWrite"] + c["output"], c["savings"])
+
+
+def _forecast(by_day):
+    """This month's likely total: each remaining day is assumed to cost what the same weekday
+    averaged over the last four weeks (fewer if the history is shorter)."""
+    today = dt.date.today()
+    first = dt.date.fromisoformat(min(by_day)) if by_day else today
+    weeks = max(1, min(4, -(-(today - first).days // 7)))
+    get = lambda d: by_day.get(d.isoformat(), 0.0)
+    rest = 0.0
+    for n in range(today.day, cal.monthrange(today.year, today.month)[1] + 1):
+        d = today.replace(day=n)
+        back = (d - today).days // 7 + 1  # weeks back to the last such weekday that is already over
+        usual = sum(get(d - dt.timedelta(weeks=back + k)) for k in range(weeks)) / weeks
+        rest += max(0.0, usual - get(d))
+    months = defaultdict(float)
+    for d, c in by_day.items():
+        months[d[:7]] += c
+    keys, at = [], today.replace(day=1)
+    for _ in range(4):
+        keys.insert(0, f"{at:%Y-%m}")
+        at = (at - dt.timedelta(days=1)).replace(day=1)
+    while len(keys) > 1 and not months.get(keys[0]):
+        keys.pop(0)
+    return {"months": [{"month": k, "cost": months.get(k, 0.0)} for k in keys], "rest": rest}
+
+
+def _activity(db, where, args):
+    """Agent hours, most sessions at once and tokens written, from 5-minute blocks with model calls."""
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    blocks = db.execute(f"""SELECT block, count(*) FROM (SELECT DISTINCT provider, session, ts / 300000 AS block
+                            FROM usage {w}) GROUP BY block""", args).fetchall()
+    most = max(blocks, key=lambda b: b[1], default=None)
+    written = db.execute(f"SELECT sum(max(0, output - reasoning)) FROM usage {w}", args).fetchone()[0]
+    return {"hours": sum(n for _, n in blocks) / 12, "atOnce": most[1] if most else 0,
+            "atOnceTs": most[0] * 300000 if most else None, "written": written or 0}
+
+
+def insights(db, days=None, hourly=None, today=False):
+    """Records, projects, models and working hours for a period, plus a calendar of the last
+    53 weeks and a forecast for this month."""
+    where, args = _period(days, hourly, today)
+    hour = "CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER)"
+    by_day, by_session = defaultdict(float), defaultdict(float)
+    hours = [[0.0] * 24 for _ in range(7)]  # Monday first
+    saved = 0.0
+    first_day = {}
+    for pv, session, day, h, cost, savings in _costs(db, ["session", "day", hour], where, args):
+        by_day[day] += cost
+        by_session[(pv, session)] += cost
+        first_day[(pv, session)] = min(day, first_day.get((pv, session), day))
+        hours[dt.date.fromisoformat(day).weekday()][h] += cost
+        saved += savings
+    by_day = {d: c for d, c in by_day.items() if c > 0}
+    total = sum(by_day.values())
+
+    # A folder inside another known project belongs to that project (its own .git may be gone).
+    known = {(r[0], r[1]): r[2] for r in db.execute("SELECT provider, session, project FROM sessions")}
+    roots = []
+    for p in sorted({p for p in known.values() if p}, key=len):
+        if not any(os.path.normcase(p).startswith(os.path.normcase(r) + os.sep) for r in roots):
+            roots.append(p)
+
+    def root(p):
+        return next((r for r in roots if (os.path.normcase(p) + os.sep).startswith(os.path.normcase(r) + os.sep)), p)
+
+    def label(p):
+        return "Unknown folder" if p is None else "Chats without a project" if p == "" else os.path.basename(p) or p
+
+    root_of = {p: root(p) if p else p for p in {None, *known.values()}}
+    projects = defaultdict(lambda: {"cost": 0.0, "sessions": [], "providers": defaultdict(float)})
+    for key, cost in by_session.items():
+        if cost > 0:
+            p = projects[root_of[known.get(key)]]
+            p["cost"] += cost; p["sessions"].append([key[0], cost, first_day[key]]); p["providers"][key[0]] += cost
+
+    streak = best = 0
+    best_end = prev = None
+    for d in sorted(map(dt.date.fromisoformat, by_day)):
+        streak = streak + 1 if prev and (d - prev).days == 1 else 1
+        if streak > best:
+            best, best_end = streak, d
+        prev = d
+    busiest = max(by_day, key=by_day.get, default=None)
+    top = max(by_session, key=by_session.get, default=None)
+
+    model_cost, model_days = defaultdict(float), defaultdict(lambda: defaultdict(float))
+    for pv, model, day, cost, _ in _costs(db, ["model", "day"], where, args):
+        model_cost[(pv, model)] += cost
+        model_days[(pv, model)][day] += cost
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    models = [{"provider": pv, "model": m, "calls": n, "cost": model_cost[(pv, m)],
+               "context": context / n, "output": output / n, "days": model_days[(pv, m)]}
+              for pv, m, n, context, output in db.execute(
+                  f"""SELECT provider, model, count(*), sum(input + cache_read + cache_write_5m + cache_write_1h),
+                             sum(output) FROM usage {w} GROUP BY 1, 2""", args) if model_cost.get((pv, m))]
+
+    today_ = dt.date.today()
+    start = today_ - dt.timedelta(days=today_.weekday() + 52 * 7)
+    calendar = defaultdict(float)
+    for _, day, cost, _ in _costs(db, ["day"], ["day >= ?"], [start.isoformat()]):
+        calendar[day] += cost
+    return {
+        "total": total,
+        "savings": saved,
+        "activeDays": len(by_day),
+        "busiest": {"day": busiest, "cost": by_day[busiest]} if busiest else None,
+        "topSession": {"cost": by_session[top], "project": label(root_of[known.get(top)]),
+                       "provider": PROVIDERS[top[0]]} if top and total else None,
+        "streak": {"days": best, "end": best_end.isoformat()} if best else None,
+        "activity": _activity(db, where, args),
+        "forecast": _forecast(calendar),
+        "models": models,
+        "ranks": model_ranks(db),
+        "projects": sorted(({"name": label(p), "path": p or "", "cost": v["cost"],
+                             "sessions": sorted(v["sessions"], key=lambda s: -s[1]),  # [agent, cost, first day]
+                             "providers": dict(v["providers"])} for p, v in projects.items()),
+                           key=lambda x: -x["cost"]),
+        "hours": hours,
+        "calendar": {"start": start.isoformat(), "end": today_.isoformat(), "days": dict(calendar)},
     }

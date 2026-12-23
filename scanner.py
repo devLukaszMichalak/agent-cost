@@ -4,6 +4,7 @@ Every model call becomes one row in `usage`, keyed so the same call is never cou
 twice (Claude: message id + request id; Codex: response id or token-counter snapshot).
 Rows are never deleted, so the history outlives the agents' own log cleanup.
 `files` remembers how far each log was read, so a rescan only reads what is new.
+`sessions` remembers which project each session ran in.
 """
 import datetime as dt
 import glob
@@ -13,6 +14,7 @@ import os
 import re
 import sqlite3
 import threading
+import urllib.parse
 
 import zstandard
 
@@ -42,6 +44,11 @@ CREATE TABLE IF NOT EXISTS files (
   path TEXT PRIMARY KEY,
   size INTEGER, mtime REAL, offset INTEGER, state TEXT
 );
+CREATE TABLE IF NOT EXISTS sessions (
+  provider TEXT, session TEXT,
+  project TEXT,                 -- project folder; '' for chats without one
+  PRIMARY KEY (provider, session)
+);
 """
 
 UPSERT = """
@@ -70,10 +77,46 @@ def _ts(s):
     return int(d.timestamp() * 1000), d.astimezone().strftime("%Y-%m-%d")
 
 
+# ---------- projects ----------
+
+# Folders the agents' apps create for chats that don't belong to a project.
+CHAT_FOLDERS = re.compile(r"\\(\.t3\\scratch|Documents\\Codex|scratch-workspaces|AppData\\Local\\Temp)(\\|$)", re.I)
+
+
+def project_of(folder):
+    """The project a session's folder belongs to: its git repository, or the folder itself."""
+    folder = os.path.normpath(folder)
+    folder = folder[:1].upper() + folder[1:]  # "c:\\" and "C:\\" are the same drive
+    if CHAT_FOLDERS.search(folder) or os.path.normcase(folder) == os.path.normcase(HOME):
+        return ""
+    at = folder
+    while os.path.dirname(at) != at and os.path.normcase(at) != os.path.normcase(HOME):
+        git = os.path.join(at, ".git")
+        if os.path.isdir(git):
+            return at
+        if os.path.isfile(git):  # a worktree or submodule; a worktree counts as its main repository
+            try:
+                with open(git, encoding="utf8") as fh:
+                    m = re.match(r"gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/]", fh.read())
+            except OSError:
+                m = None
+            return os.path.normpath(m[1]) if m else at
+        at = os.path.dirname(at)
+    return folder
+
+
+def _uri_folder(uri):
+    """file:///c%3A/Users/me/app -> c:\\Users\\me\\app"""
+    path = urllib.parse.unquote(uri)
+    return os.path.normpath(path[len("file:///"):]) if path.startswith("file:///") else None
+
+
+# Parsers return usage rows and {(provider, session): folder}.
+
 # ---------- Claude Code ----------
 
 def parse_claude(lines, state, path):
-    rows = []
+    rows, folders = [], {}
     for line in lines:
         if '"usage"' not in line:
             continue
@@ -95,18 +138,20 @@ def parse_claude(lines, state, path):
             w5m = max(0, (u.get("cache_creation_input_tokens") or 0) - w1h)
         ts, day = _ts(o["timestamp"])
         key = f"claude:{m.get('id')}:{o.get('requestId')}"
+        if o.get("cwd"):
+            folders.setdefault(("claude", o.get("sessionId")), o["cwd"])
         rows.append((key, "claude", o.get("sessionId"), ts, day, model,
                      u.get("speed") or "standard", u.get("inference_geo"),
                      u.get("input_tokens") or 0, u.get("cache_read_input_tokens") or 0,
                      w5m or 0, w1h, u.get("output_tokens") or 0,
                      (u.get("output_tokens_details") or {}).get("thinking_tokens") or 0))
-    return rows, state
+    return rows, folders, state
 
 
 # ---------- Codex ----------
 
 def parse_codex(lines, state, path):
-    rows = []
+    rows, folders = [], {}
     sid = state.get("sid") or os.path.basename(path).split(".")[0][-36:]
     model, tier = state.get("model"), state.get("tier", "default")
     last_total = state.get("last_total")
@@ -121,6 +166,8 @@ def parse_codex(lines, state, path):
             continue
         if t == "session_meta":
             sid = p.get("id") or sid
+            if p.get("cwd"):
+                folders.setdefault(("codex", sid), p["cwd"])
         elif t == "turn_context":
             model = p.get("model") or model
             tier = p.get("service_tier") or tier
@@ -141,7 +188,7 @@ def parse_codex(lines, state, path):
             last_total = tot
     if has_rec:  # newer logs: token_usage_record is authoritative, drop counter-derived rows
         rows = [r for r in rows if ":tc:" not in r[0]]
-    return rows, {"sid": sid, "model": model, "tier": tier, "last_total": last_total, "has_rec": has_rec}
+    return rows, folders, {"sid": sid, "model": model, "tier": tier, "last_total": last_total, "has_rec": has_rec}
 
 
 def _codex_row(key, sid, ts_s, model, tier, u):
@@ -207,7 +254,13 @@ def parse_antigravity(path):
             if rid not in seen:
                 near = min((x for x in models if x[1] == n(u, 6)), key=lambda x: abs(x[0] - idx), default=None)
                 add(u, rid, cascade, step_ts[idx], near and near[2])
-        return rows
+        folders = {}
+        for (blob,) in db.execute("SELECT data FROM trajectory_metadata_blob"):
+            w = pbwire.try_msg(((pbwire.try_msg(blob) or {}).get(1) or [b""])[0]) or {}
+            folder = w.get(1) and isinstance(w[1][0], bytes) and _uri_folder(w[1][0].decode("utf8", "replace"))
+            if folder:
+                folders.update({("antigravity", r[2]): folder for r in rows})
+        return rows, folders
     finally:
         db.close()
 
@@ -251,7 +304,7 @@ def parse_cursor(path):
                 model = "cursor-auto"
             rows.append((f"cursor:{key}", "cursor", composer, ts, day, model, "standard", None,
                          tc.get("inputTokens") or 0, 0, 0, 0, tc.get("outputTokens") or 0, 0))
-        return rows
+        return rows, {}
     finally:
         db.close()
 
@@ -265,12 +318,14 @@ GROK_CALL = re.compile(r'^(\S+Z) .*Setting token details for client token ring.*
 
 def parse_grok(path):
     # The log does not name the session, so match each call to the session active at that time.
-    sessions = []
+    sessions, folders = [], {}
     for p in glob.glob(os.path.join(GROK_ROOT, "sessions", "*", "meta.json")):
         try:
             with open(p, encoding="utf8") as fh:
                 o = json.load(fh)
             sessions.append((o["createdAtMs"], o["updatedAtMs"], o["sessionId"]))
+            if o.get("workspacePaths"):
+                folders[("cursor", o["sessionId"])] = o["workspacePaths"][0]
         except (OSError, ValueError, KeyError):
             continue
     rows = []
@@ -284,10 +339,11 @@ def parse_grok(path):
             session = max((s for s in sessions if s[0] <= ts <= s[1]), default=(0, 0, "grok-build"))[2]
             rows.append((f"grok:{m[1]}:{inp}:{out}", "cursor", session, ts, day, m[2], "standard", None,
                          max(0, inp - cached - written), cached, written, 0, out, 0))
-    return rows
+    return rows, folders
 
 
-DB_STATE = '{"v": 2}'  # raise when a database parser changes, so unchanged files are read once more
+PARSER_VERSION = 3  # raise when a parser changes, so logs that were already read are read once more
+DB_STATE = json.dumps({"v": PARSER_VERSION})
 
 
 def _db_sources():
@@ -343,6 +399,12 @@ def _read(path, offset):
     return data[:end].decode("utf8", "replace").splitlines(), offset + end
 
 
+def _save(db, rows, folders):
+    db.executemany(UPSERT, rows)
+    db.executemany("INSERT OR IGNORE INTO sessions VALUES (?,?,?)",  # the first folder a session used counts
+                   [(*key, project_of(folder)) for key, folder in folders.items() if key[1]])
+
+
 _lock = threading.Lock()
 
 
@@ -357,6 +419,8 @@ def scan(db, progress=None):
             except OSError:
                 continue
             prev = known.get(path)
+            if prev and json.loads(prev[3] or "{}").get("v") != PARSER_VERSION:
+                prev = None
             if prev and prev[0] == st.st_size and prev[1] == st.st_mtime:
                 continue
             todo.append((path, parser, st, prev))
@@ -369,13 +433,13 @@ def scan(db, progress=None):
                 offset, state = prev[2], json.loads(prev[3] or "{}")
             try:
                 lines, new_offset = _read(path, offset)
-                rows, state = parser(lines, state, path)
+                rows, folders, state = parser(lines, state, path)
             except Exception as e:  # unreadable or locked file: retry next launch
                 print("skip", path, e)
                 continue
-            db.executemany(UPSERT, rows)
+            _save(db, rows, folders)
             db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)",
-                       (path, st.st_size, st.st_mtime, new_offset, json.dumps(state)))
+                       (path, st.st_size, st.st_mtime, new_offset, json.dumps({**state, "v": PARSER_VERSION})))
             db.commit()
         for path, parser in _db_sources():
             size, mtime = _db_stat(path)
@@ -383,11 +447,11 @@ def scan(db, progress=None):
             if prev and prev[0] == size and prev[1] == mtime and prev[3] == DB_STATE:
                 continue
             try:
-                rows = parser(path)
+                rows, folders = parser(path)
             except Exception as e:
                 print("skip", path, e)
                 continue
-            db.executemany(UPSERT, rows)
+            _save(db, rows, folders)
             db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)", (path, size, mtime, 0, DB_STATE))
             db.commit()
             todo.append(path)
