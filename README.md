@@ -121,6 +121,10 @@ python app.py
 | `assets/make_icon.py` | Redraws the app icon (needs Pillow) |
 | `docs/make_screenshots.py` | Retakes the screenshots above with sample data (needs Edge and a built page) |
 
+## Credits
+
+Inspired by the usage dashboard in [T3 Code](https://github.com/pingdotgg/t3code). Agent Cost is a separate project and is not affiliated with it.
+
 ## License
 
 [MIT](LICENSE)
