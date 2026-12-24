@@ -1,97 +1,126 @@
-"""Draws the app icon: a small stacked bar chart in the provider colors on a dark rounded tile.
+"""Draws the app icon: a small stacked bar chart in the agents' colors on a dark rounded tile.
 
-Writes agent-cost.ico (16-256 px) and agent-cost.png (256 px) next to this file.
-Bar edges are snapped to whole pixels at every size so small icons stay sharp.
-Requires Pillow.
+Writes agent-cost.ico (16-256 px) and agent-cost.png (256 px) to assets/. Bar edges are snapped
+to whole pixels at every size, so small icons stay sharp. Run: uv run python scripts/make_icon.py
 """
 
-import os
+import argparse
+from pathlib import Path
+from typing import NamedTuple
 
 from PIL import Image, ImageDraw
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SS = 8  # supersampling factor
-SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+ASSETS = Path(__file__).resolve().parents[1] / "assets"
+SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+SCALE = 8  # draw this much larger, then shrink for smooth edges
 
-BG_TOP, BG_BOTTOM = (42, 42, 46), (20, 20, 22)
-# stack segments bottom to top: claude, codex, antigravity, with their share of each bar
-SEGMENTS = [("#e76624", 0.55), ("#e8e8e8", 0.33), ("#9887ef", 0.12)]
-HEIGHTS = (0.34, 0.50, 0.40, 0.62)  # bar heights as a fraction of the icon size
+TOP, BOTTOM = (42, 42, 46), (20, 20, 22)  # the tile's background fades from one to the other
+CORNER = 0.22  # radius of the tile's corners, as a share of the icon size
+RIM = (255, 255, 255, 34)
 
-
-def geometry(size):
-    """Whole-pixel layout: (bar width, gap, left x, baseline y, bar heights)."""
-    gap = max(1, round(0.055 * size))
-    width = max(2, round((size * 0.68 - 3 * gap) / 4))
-    left = (size - (4 * width + 3 * gap)) // 2
-    base = round(0.80 * size)
-    heights = [max(4, round(f * size)) for f in HEIGHTS]
-    return width, gap, left, base, heights
+SEGMENTS = (("#e76624", 0.55), ("#e8e8e8", 0.33), ("#9887ef", 0.12))  # each bar, bottom to top
+HEIGHTS = (0.34, 0.50, 0.40, 0.62)  # of the bars, as a share of the icon size
 
 
-def split(h):
-    """Pixel heights of each stack segment, each at least 1 px."""
-    out, acc = [], 0.0
-    for _, share in SEGMENTS:
-        acc += share
-        out.append(round(acc * h))
-    parts = [b - a for a, b in zip([0] + out, out)]
-    for i, p in enumerate(parts):
-        if p < 1:
-            parts[i] = 1
-            parts[0] -= 1
-    return parts
+class Layout(NamedTuple):
+    """Where the bars go, in whole pixels."""
+
+    width: int
+    gap: int
+    left: int
+    base: int
+    heights: list[int]
 
 
-def draw(size):
-    big = size * SS
-    tile = Image.new("RGBA", (big, big))
-    g = ImageDraw.Draw(tile)
-    for y in range(big):
-        t = y / (big - 1)
-        g.line(
-            [(0, y), (big, y)],
-            fill=tuple(round(a + (b - a) * t) for a, b in zip(BG_TOP, BG_BOTTOM)),
-        )
-    mask = Image.new("L", (big, big))
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=0.22 * big, fill=255)
-    img = Image.new("RGBA", (big, big))
-    img.paste(tile, mask=mask)
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Draw the app icon.")
+    parser.add_argument("--out", type=Path, default=ASSETS, help="folder for the icon files")
+    folder: Path = parser.parse_args().out
+    folder.mkdir(parents=True, exist_ok=True)
 
-    if size >= 24:  # faint rim so the tile stays visible on dark taskbars
-        rim = Image.new("RGBA", (big, big))
-        ImageDraw.Draw(rim).rounded_rectangle(
-            [0, 0, big - 1, big - 1], radius=0.22 * big, outline=(255, 255, 255, 34), width=SS
-        )
-        img.alpha_composite(rim)
-    d = ImageDraw.Draw(img)
-    width, gap, left, base, heights = geometry(size)
-    top_r = 0.015 * big if size >= 64 else 0
-    for i, h in enumerate(heights):
-        x0 = (left + i * (width + gap)) * SS
-        x1 = x0 + width * SS - 1
-        y = base * SS
-        parts = split(h)
-        for j, ((color, _), p) in enumerate(zip(SEGMENTS, parts)):
-            box = [x0, y - p * SS, x1, y - 1]
-            if j == len(parts) - 1 and top_r:
-                d.rounded_rectangle(
-                    box, radius=top_r, fill=color, corners=(True, True, False, False)
-                )
-            else:
-                d.rectangle(box, fill=color)
-            y -= p * SS
-    return img.reduce(SS)
-
-
-def main():
-    images = [draw(s) for s in SIZES]
-    images[-1].save(os.path.join(HERE, "agent-cost.png"))
-    images[-1].save(
-        os.path.join(HERE, "agent-cost.ico"),
-        sizes=[(s, s) for s in SIZES],
+    images = [draw_icon(size) for size in SIZES]
+    largest = images[-1]
+    largest.save(folder / "agent-cost.png")
+    largest.save(
+        folder / "agent-cost.ico",
+        sizes=[(size, size) for size in SIZES],
         append_images=images[:-1],
     )
+
+
+def draw_icon(size: int) -> Image.Image:
+    icon = draw_tile(size)
+    draw_bars(ImageDraw.Draw(icon), size)
+    return icon.reduce(SCALE)
+
+
+def draw_tile(size: int) -> Image.Image:
+    big = size * SCALE
+    background = Image.new("RGBA", (big, big))
+    lines = ImageDraw.Draw(background)
+    for y in range(big):
+        down = y / (big - 1)
+        color = [round(a + (b - a) * down) for a, b in zip(TOP, BOTTOM, strict=True)]
+        lines.line([(0, y), (big, y)], fill=(color[0], color[1], color[2]))
+
+    edge = [0, 0, big - 1, big - 1]
+    shape = Image.new("L", (big, big))
+    ImageDraw.Draw(shape).rounded_rectangle(edge, radius=CORNER * big, fill=255)
+    tile = Image.new("RGBA", (big, big))
+    tile.paste(background, mask=shape)
+
+    if size >= 24:  # a faint rim keeps the tile visible on dark taskbars
+        rim = Image.new("RGBA", (big, big))
+        ImageDraw.Draw(rim).rounded_rectangle(edge, radius=CORNER * big, outline=RIM, width=SCALE)
+        tile.alpha_composite(rim)
+    return tile
+
+
+def draw_bars(canvas: ImageDraw.ImageDraw, size: int) -> None:
+    layout = plan_bars(size)
+    radius = 0.015 * size * SCALE if size >= 64 else 0
+    for number, height in enumerate(layout.heights):
+        left = (layout.left + number * (layout.width + layout.gap)) * SCALE
+        right = left + layout.width * SCALE - 1
+        bottom = layout.base * SCALE
+        parts = split_bar(height)
+        for (color, _), part in zip(SEGMENTS, parts, strict=True):
+            top = bottom - part * SCALE
+            is_top = color == SEGMENTS[-1][0]
+            canvas.rounded_rectangle(
+                [left, top, right, bottom - 1],
+                radius=radius if is_top else 0,
+                fill=color,
+                corners=(True, True, False, False),
+            )
+            bottom = top
+
+
+def plan_bars(size: int) -> Layout:
+    gap = max(1, round(0.055 * size))
+    width = max(2, round((size * 0.68 - 3 * gap) / 4))
+    return Layout(
+        width=width,
+        gap=gap,
+        left=(size - (4 * width + 3 * gap)) // 2,
+        base=round(0.80 * size),
+        heights=[max(4, round(share * size)) for share in HEIGHTS],
+    )
+
+
+def split_bar(height: int) -> list[int]:
+    """The height of each segment. Every one gets at least a pixel, taken from the lowest."""
+    parts, share, below = [], 0.0, 0
+    for _, part in SEGMENTS:
+        share += part
+        top = round(share * height)
+        parts.append(top - below)
+        below = top
+    for number, part_height in enumerate(parts):
+        if part_height < 1:
+            parts[number] = 1
+            parts[0] -= 1
+    return parts
 
 
 if __name__ == "__main__":

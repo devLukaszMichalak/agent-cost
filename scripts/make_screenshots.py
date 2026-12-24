@@ -1,216 +1,196 @@
-"""Redraws the README screenshots from made-up sample data, never from your own usage.
+"""Redraws the README screenshots from made-up data, never from your own usage.
 
-Fills a temporary database, puts its summaries into the built page (run `npm run build`
-first) and captures it with headless Edge. Run: python docs/make_screenshots.py [name ...]
+Fills a temporary database, puts its numbers into the built page (run `npm run build` first) and
+captures it with headless Edge. Run: uv run python scripts/make_screenshots.py [name ...]
 """
 
+import argparse
 import concurrent.futures
 import datetime as dt
 import functools
 import http.server
 import json
 import os
-import random
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from sqlite3 import Connection
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.dirname(HERE)
-sys.path.insert(0, APP)
+from sample_data import sample_usage
 
-import report  # noqa: E402
-import scanner  # noqa: E402
+from agent_cost import store
+from agent_cost.pricing import PriceTable
+from agent_cost.reports.groups import History
+from agent_cost.reports.insights import find_insights
+from agent_cost.reports.period import Period
+from agent_cost.reports.summary import summarize
 
-EDGE = os.path.join(
-    os.environ["ProgramFiles(x86)"], "Microsoft", "Edge", "Application", "msedge.exe"
+ROOT = Path(__file__).resolve().parents[1]
+EDGE = Path(os.environ["PROGRAMFILES(X86)"], "Microsoft/Edge/Application/msedge.exe")
+DATA_FOLDER = r"C:\Users\you\AppData\Local\AgentCost"  # shown at the bottom of the page
+
+AT_ONCE = 3  # browsers running at the same time
+TIMEOUT = 25  # seconds; headless Edge sometimes hangs on start, so it gets a second try
+
+
+@dataclass(frozen=True)
+class Shot:
+    name: str
+    width: int
+    height: int
+    days: int = 90  # 0 means all time
+    hourly: bool = False
+    tab: str = "overview"
+    scene: str = "year"  # view of the 3D tab
+    chart: str = "bar"
+    provider: str | None = None  # narrows the Overview to one agent
+    clicks: tuple[str, ...] = ()  # CSS selectors, clicked in turn after loading
+
+
+SHOTS = (
+    Shot("overview", 1200, 1185),
+    Shot("models", 1200, 395, days=30, provider="claude"),
+    Shot("hourly", 1200, 420, days=7, hourly=True, chart="line"),
+    Shot("months", 1200, 1035, days=0, clicks=('[data-value="month"]',)),
+    Shot("insights", 1200, 1690, tab="insights"),
+    Shot("3d-year", 1200, 680, tab="3d", scene="year"),
+    Shot("3d-week", 1200, 680, tab="3d", scene="week"),
+    Shot("3d-models", 1200, 700, days=0, tab="3d", scene="models"),
+    Shot("3d-map", 1200, 760, tab="3d", scene="map"),
+    Shot("3d-galaxy", 1200, 760, tab="3d", scene="galaxy"),
 )
 
-# provider, model, speed, calls on a busy day, days ago it was in use (from, to), average context and output
-MODELS = [
-    ("claude", "claude-opus-5-6", "standard", 130, (45, 0), 95_000, 1000),
-    ("claude", "claude-opus-5-5", "standard", 120, (150, 40), 110_000, 850),
-    ("claude", "claude-sonnet-5-6", "standard", 90, (120, 0), 70_000, 650),
-    ("claude", "claude-haiku-5-5", "standard", 70, (150, 0), 35_000, 350),
-    ("codex", "gpt-6.3-astra", "standard", 80, (60, 0), 80_000, 700),
-    ("codex", "gpt-6.3-astra", "fast", 15, (30, 0), 80_000, 700),
-    ("antigravity", "gemini-4-hydrogen", "standard", 60, (100, 0), 120_000, 1200),
-    ("antigravity", "gemini-4-helium", "standard", 40, (20, 0), 60_000, 1450),
-    ("cursor", "grok-4.7", "standard", 60, (40, 0), 50_000, 400),
-]
-
-PROJECTS = {
-    "web-shop": 9,
-    "mobile-app": 6,
-    "billing-api": 5,
-    "design-system": 3,
-    "data-pipeline": 2,
-    "docs-site": 1,
-    "": 1,
-}
-
-# file name, tab, period (days, hourly), provider, chart type or 3D view, clicks after loading, size
-SHOTS = [
-    ("overview", "overview", (90, False), "", "bar", [], (1200, 1185)),
-    ("models", "overview", (30, False), "claude", "bar", [], (1200, 395)),
-    ("hourly", "overview", (7, True), "", "line", [], (1200, 420)),
-    ("months", "overview", (0, False), "", "bar", ["#breakdownMode [data-m=month]"], (1200, 1035)),
-    ("insights", "insights", (90, False), "", "bar", [], (1200, 1690)),
-    ("3d-year", "3d", (90, False), "", "year", [], (1200, 680)),
-    ("3d-week", "3d", (90, False), "", "week", [], (1200, 680)),
-    ("3d-models", "3d", (0, False), "", "models", [], (1200, 700)),
-    ("3d-map", "3d", (90, False), "", "map", [], (1200, 760)),
-    ("3d-galaxy", "3d", (90, False), "", "galaxy", [], (1200, 760)),
-]
-
-
-def fill(db):
-    rnd = random.Random(7)
-    now = dt.datetime.now()
-    rows = []
-    days_off = {
-        now.date() - dt.timedelta(days=d)
-        for d in range(1, 160)
-        if rnd.random() < (0.6 if (now.date() - dt.timedelta(days=d)).weekday() >= 5 else 0.05)
-    }
-    for provider, model, speed, calls, (oldest, newest), context, output in MODELS:
-        for ago in range(oldest, newest - 1, -1):
-            date = now.date() - dt.timedelta(days=ago)
-            if date in days_off:
-                continue
-            busy = rnd.uniform(0.35, 1.2) * (0.12 if date.weekday() >= 5 else 1)
-            for i in range(int(calls * busy)):
-                if i % 45 == 0:  # a new session: 45 calls within about an hour
-                    begin = dt.datetime.combine(date, dt.time(6)) + dt.timedelta(
-                        hours=min(15, max(1, rnd.gauss(7, 3)))
-                    )
-                at = begin + dt.timedelta(minutes=rnd.uniform(0, 70))
-                if at > now:
-                    continue
-                written = int(rnd.expovariate(1 / 6000)) if provider == "claude" else 0
-                rows.append(
-                    (
-                        f"demo:{len(rows)}",
-                        provider,
-                        f"{model}:{ago}:{i // 45}",
-                        int(at.timestamp() * 1000),
-                        date.isoformat(),
-                        model,
-                        speed,
-                        None,
-                        int(rnd.expovariate(1 / 2500)),
-                        int(context * rnd.uniform(0.3, 1.7)),
-                        written,
-                        0,
-                        int(rnd.expovariate(1 / output)),
-                        0,
-                    )
-                )
-    db.executemany(scanner.UPSERT, rows)
-    for session in sorted({(r[1], r[2]) for r in rows}):
-        name = rnd.choices(list(PROJECTS), list(PROJECTS.values()))[0]
-        db.execute(
-            "INSERT INTO sessions VALUES (?,?,?)", (*session, name and rf"C:\Users\you\code\{name}")
-        )
-    db.commit()
-
-
-def page(db, tab, args, provider, chart, clicks):
-    """The built page with sample summaries in place of the app's API."""
-    days, hourly = args
-    data = {p: report.summary(db, days or None, p or None, None, hourly) for p in {"", provider}}
-    clicks = ([f'.prov[data-p="{provider}"]'] if provider else []) + clicks
-    saved = {
-        "view": tab,
-        "days": f"{days}h" if hourly else str(days),
-        "chartType": chart,
-        "scene": chart,
-    }
-    stub = f"""<script>
-Object.assign(localStorage, {json.dumps(saved)});
-const DATA = {json.dumps(data)}, INSIGHTS = {json.dumps(report.insights(db, days or None, hourly))};
-window.pywebview = {{ api: {{ mark() {{}}, rescan() {{}}, get_summary: async (d, p) => DATA[p || ""], get_insights: async () => INSIGHTS,
-  get_status: async () => ({{ scanning: false, last: {{ files: 0, records: 0, at: Date.now() / 1000 }} }}) }} }};
-addEventListener("load", () => {json.dumps(clicks)}.forEach((c, i) =>
-  setTimeout(() => document.querySelector(c).click(), 500 * (i + 1))));
+# Stands in for the Python app. The functions match ui/src/api/client.ts.
+FAKE_APP = """<script>
+Object.assign(localStorage, %(settings)s);
+const SUMMARIES = %(summaries)s, INSIGHTS = %(insights)s;
+window.pywebview = { api: {
+  get_summary: async (days, provider) => SUMMARIES[provider ?? ""],
+  get_insights: async () => INSIGHTS,
+  get_status: async () => ({ scanning: false, done: 0, total: 0, error: null,
+    last: { files: 0, records: 0, at: Date.now() / 1000 } }),
+  rescan: async () => {},
+  mark: async () => {},
+} };
+addEventListener("load", () => %(clicks)s.forEach((selector, i) =>
+  setTimeout(() => document.querySelector(selector).click(), 500 * (i + 1))));
 </script>"""
-    html = open(os.path.join(APP, "dist", "index.html"), encoding="utf8").read()
-    return html.replace("<head>", "<head>" + stub, 1)
 
 
-class Quiet(http.server.SimpleHTTPRequestHandler):
-    extensions_map = {
-        **http.server.SimpleHTTPRequestHandler.extensions_map,
-        ".js": "text/javascript",
+def main() -> None:
+    args = _arguments()
+    args.out.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        temp = Path(folder)
+        site = temp / "site"
+        shutil.copytree(args.page, site)
+        with closing(store.connect(temp / "usage.db")) as db:
+            store.save(db, sample_usage(now))
+            history = History.load(db, PriceTable.load())
+            shots = [shot for shot in SHOTS if not args.names or shot.name in args.names]
+            for shot in shots:
+                page = build_page(site / "index.html", shot, db, history, now)
+                (site / f"{shot.name}.html").write_text(page, encoding="utf8")
+        with _serve(site) as address, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+            jobs = [
+                pool.submit(
+                    capture, f"{address}/{shot.name}.html", shot, args.out, temp / shot.name
+                )
+                for shot in shots
+            ]
+            for job in concurrent.futures.as_completed(jobs):
+                path = job.result()
+                print("wrote", path, path.stat().st_size // 1024, "KB")
+
+
+def build_page(built: Path, shot: Shot, db: Connection, history: History, now: dt.datetime) -> str:
+    """The built page with made-up numbers in place of the app's."""
+    period = Period.choose(shot.days, shot.hourly, today=False, now=now)
+    summaries = {}
+    for provider in {None, shot.provider}:
+        summary = summarize(db, history, period, provider)
+        summary["store"]["dataDir"] = DATA_FOLDER
+        summaries[provider or ""] = summary
+    clicks = [f'[data-provider="{shot.provider}"]'] if shot.provider else []
+    settings = {
+        "view": shot.tab,
+        "days": f"{shot.days}h" if shot.hourly else str(shot.days),
+        "chartType": shot.chart,
+        "scene": shot.scene,
     }
+    fake_app = FAKE_APP % {
+        "settings": json.dumps(settings),
+        "summaries": json.dumps(summaries),
+        "insights": json.dumps(find_insights(db, history, period)),
+        "clicks": json.dumps([*clicks, *shot.clicks]),
+    }
+    return built.read_text(encoding="utf8").replace("<head>", "<head>" + fake_app, 1)
 
-    def log_message(self, *args):
+
+def capture(url: str, shot: Shot, out: Path, profile: Path) -> Path:
+    """Screenshot a page with headless Edge."""
+    path = out / f"{shot.name}.png"
+    command = [
+        str(EDGE),
+        "--headless=new",
+        "--use-angle=swiftshader",  # draws 3D without a graphics card
+        "--enable-unsafe-swiftshader",
+        "--hide-scrollbars",
+        "--no-first-run",
+        "--lang=en-US",
+        "--force-device-scale-factor=1.5",
+        f"--window-size={shot.width},{shot.height}",
+        "--virtual-time-budget=5000",
+        f"--screenshot={path}",
+    ]
+    try:
+        _run([*command, f"--user-data-dir={profile}-1", url])
+    except subprocess.TimeoutExpired:
+        _run([*command, f"--user-data-dir={profile}-2", url])
+    return path
+
+
+def _run(command: list[str]) -> None:
+    # Without pipes: Edge's helper processes would keep them open after a hanging Edge is stopped.
+    quiet = subprocess.DEVNULL
+    subprocess.run(command, check=True, stdout=quiet, stderr=quiet, timeout=TIMEOUT)
+
+
+def _arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Redraw the README screenshots.")
+    names = [shot.name for shot in SHOTS]
+    parser.add_argument("names", nargs="*", metavar="name", help=f"any of {', '.join(names)}")
+    parser.add_argument("--out", type=Path, default=ROOT / "docs", help="folder for the pictures")
+    parser.add_argument("--page", type=Path, default=ROOT / "dist", help="folder of the built page")
+    args = parser.parse_args()
+    if unknown := set(args.names) - set(names):
+        parser.error(f"unknown screenshot: {', '.join(sorted(unknown))}")
+    return args
+
+
+class _Handler(http.server.SimpleHTTPRequestHandler):
+    def guess_type(self, path: str | os.PathLike[str]) -> str:
+        # Windows can have another type registered for .js, which the browser would refuse to run.
+        return "text/javascript" if str(path).endswith(".js") else super().guess_type(path)
+
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
-def capture(url, out, size, profile):
-    for attempt in (1, 2):  # headless Edge sometimes hangs on start
-        try:
-            subprocess.run(
-                [
-                    EDGE,
-                    "--headless=new",
-                    "--use-angle=swiftshader",
-                    "--enable-unsafe-swiftshader",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--lang=en-US",
-                    f"--user-data-dir={profile}-{attempt}",
-                    "--force-device-scale-factor=1.5",
-                    f"--window-size={size[0]},{size[1]}",
-                    "--virtual-time-budget=5000",
-                    f"--screenshot={out}",
-                    url,
-                ],
-                check=True,
-                capture_output=True,
-                timeout=25,
-            )
-            break
-        except subprocess.TimeoutExpired:
-            if attempt == 2:
-                raise
-    print("wrote", out, os.path.getsize(out) // 1024, "KB")
-
-
-def main():
-    report.rates()  # real prices, read before the data folder changes
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        scanner.DATA_DIR, scanner.DB_PATH = tmp, os.path.join(tmp, "usage.db")
-        report.DATA_DIR = r"C:\Users\you\AppData\Local\AgentCost"  # shown in the page footer
-        db = scanner.connect()
-        fill(db)
-        site = os.path.join(tmp, "site")
-        shutil.copytree(os.path.join(APP, "dist"), site)
-        server = http.server.ThreadingHTTPServer(
-            ("127.0.0.1", 0), functools.partial(Quiet, directory=site)
-        )
+@contextmanager
+def _serve(folder: Path) -> Iterator[str]:
+    """Serves a folder on this computer only, and gives its address."""
+    handler = functools.partial(_Handler, directory=str(folder))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        jobs = []
-        for name, tab, args, provider, chart, clicks, size in SHOTS:
-            if sys.argv[1:] and name not in sys.argv[1:]:
-                continue
-            with open(os.path.join(site, name + ".html"), "w", encoding="utf8") as fh:
-                fh.write(page(db, tab, args, provider, chart, clicks))
-            jobs.append(
-                (
-                    f"http://127.0.0.1:{server.server_port}/{name}.html",
-                    os.path.join(HERE, name + ".png"),
-                    size,
-                    os.path.join(tmp, "edge-" + name),
-                )
-            )
-        with concurrent.futures.ThreadPoolExecutor(3) as pool:
-            list(pool.map(lambda job: capture(*job), jobs))
+        yield f"http://127.0.0.1:{server.server_port}"
         server.shutdown()
-        db.close()
 
 
 if __name__ == "__main__":
