@@ -1,0 +1,95 @@
+[project]
+name = "agent-cost"
+version = "0.1.0"
+description = "Shows what your AI coding agents would cost at API prices"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "pywebview>=6.2",
+  "pywin32>=306",
+  "zstandard>=0.23",
+]
+
+[dependency-groups]
+dev = [
+  "import-linter>=2.5",
+  "mypy>=1.18",
+  "pillow>=11",
+  "pytest>=8.3",
+  "ruff>=0.14",
+  "types-pywin32>=306",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", # pycodestyle and pyflakes
+  "I",    # sorted imports
+  "N",    # naming
+  "UP",   # current Python syntax
+  "B",    # likely bugs
+  "C4",   # comprehensions
+  "C90",  # functions that are too complex
+  "SIM",  # simpler code
+  "PTH",  # pathlib instead of os.path
+  "RET",  # clear returns
+  "TID",  # absolute imports
+  "RUF",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+"{app,install}.py" = ["E402"] # the package folder has to be added first
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "scripts"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-p no:cacheprovider"
+
+# Each layer may only use the ones below it. `uv run lint-imports` checks this.
+[tool.importlinter]
+root_package = "agent_cost"
+
+[[tool.importlinter.contracts]]
+name = "Layers"
+type = "layers"
+layers = [
+  "agent_cost.shortcuts",
+  "agent_cost.window",
+  "agent_cost.api",
+  "agent_cost.scan | agent_cost.reports",
+  "agent_cost.store | agent_cost.sources | agent_cost.pricing",
+  "agent_cost.projects",
+  "agent_cost.usage",
+  "agent_cost.paths",
+]
+
+[[tool.importlinter.contracts]]
+name = "Agents do not depend on each other"
+type = "independence"
+modules = [
+  "agent_cost.sources.claude",
+  "agent_cost.sources.codex",
+  "agent_cost.sources.antigravity",
+  "agent_cost.sources.cursor",
+  "agent_cost.sources.grok",
+]

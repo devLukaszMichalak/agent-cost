@@ -81,8 +81,10 @@ async function load() {
     window.pywebview.api.mark(`${view} period=${state.period}: ${(performance.now() - t0).toFixed(0)}ms`);
     return;
   }
-  const data = await window.pywebview.api.get_summary(days, state.provider, null, hourly, today);
+  const data = await window.pywebview.api.get_summary(days, state.provider, hourly, today);
   if (request !== latest) return;
+  data.daily = data.buckets.map(b => ({ day: b.key, ...b.providers, m: b.models }));
+  data.months = data.months.map(m => ({ ...m, ...m.providers }));
   state.data = data;
   if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
   const t1 = performance.now();
@@ -121,8 +123,8 @@ function render() {
   renderTable();
 
   const un = Object.entries(d.unpriced);
-  const first = d.meta.firstDay ? fmtDay(d.meta.firstDay, { year: "numeric", month: "short", day: "numeric" }) : "—";
-  $("footer").innerHTML = `${d.meta.records.toLocaleString()} stored model calls since ${first} · data kept in <code>${esc(d.meta.dataDir)}</code>`
+  const first = d.store.firstDay ? fmtDay(d.store.firstDay, { year: "numeric", month: "short", day: "numeric" }) : "—";
+  $("footer").innerHTML = `${d.store.records.toLocaleString()} stored model calls since ${first} · data kept in <code>${esc(d.store.dataDir)}</code>`
     + (un.length ? `<br>Not priced (no rate in the price table): ${un.map(([m, n]) => `${esc(m)} (${tok(n)} tokens)`).join(", ")}` : "");
 }
 

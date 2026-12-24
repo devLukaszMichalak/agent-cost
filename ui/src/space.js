@@ -319,14 +319,14 @@ function galaxy({ projects }) {
     // Fill rings from the inside out, biggest sessions first.
     let ring = core, i = 0;
     while (i < p.sessions.length) {
-      const big = radius(p.sessions[i][1]), r = ring + big + 0.1, row = [];
+      const big = radius(p.sessions[i].cost), r = ring + big + 0.1, row = [];
       for (let used = 0; i < p.sessions.length; i++) {
-        const need = (2 * radius(p.sessions[i][1]) + 0.08) / r;
+        const need = (2 * radius(p.sessions[i].cost) + 0.08) / r;
         if (row.length && used + need > 2 * Math.PI) break;
         used += need;
         row.push(p.sessions[i]);
       }
-      row.forEach(([id, cost, day], k) => {
+      row.forEach(({ provider: id, cost, day }, k) => {
         const a = k / row.length * 2 * Math.PI + r * 2.4;
         items.push({ matrix: sphere(radius(cost), Math.cos(a) * r, Math.sin(a) * r), color: agent[id],
           tip: [p.name, [[NAMES[id], usd(cost), COLORS[id]], ["Started", fmtDay(day)]]] });

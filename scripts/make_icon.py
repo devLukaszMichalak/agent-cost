@@ -4,6 +4,7 @@ Writes agent-cost.ico (16-256 px) and agent-cost.png (256 px) next to this file.
 Bar edges are snapped to whole pixels at every size so small icons stay sharp.
 Requires Pillow.
 """
+
 import os
 
 from PIL import Image, ImageDraw
@@ -48,7 +49,10 @@ def draw(size):
     g = ImageDraw.Draw(tile)
     for y in range(big):
         t = y / (big - 1)
-        g.line([(0, y), (big, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip(BG_TOP, BG_BOTTOM)))
+        g.line(
+            [(0, y), (big, y)],
+            fill=tuple(round(a + (b - a) * t) for a, b in zip(BG_TOP, BG_BOTTOM)),
+        )
     mask = Image.new("L", (big, big))
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, big - 1, big - 1], radius=0.22 * big, fill=255)
     img = Image.new("RGBA", (big, big))
@@ -56,8 +60,9 @@ def draw(size):
 
     if size >= 24:  # faint rim so the tile stays visible on dark taskbars
         rim = Image.new("RGBA", (big, big))
-        ImageDraw.Draw(rim).rounded_rectangle([0, 0, big - 1, big - 1], radius=0.22 * big,
-                                              outline=(255, 255, 255, 34), width=SS)
+        ImageDraw.Draw(rim).rounded_rectangle(
+            [0, 0, big - 1, big - 1], radius=0.22 * big, outline=(255, 255, 255, 34), width=SS
+        )
         img.alpha_composite(rim)
     d = ImageDraw.Draw(img)
     width, gap, left, base, heights = geometry(size)
@@ -70,8 +75,9 @@ def draw(size):
         for j, ((color, _), p) in enumerate(zip(SEGMENTS, parts)):
             box = [x0, y - p * SS, x1, y - 1]
             if j == len(parts) - 1 and top_r:
-                d.rounded_rectangle(box, radius=top_r, fill=color,
-                                    corners=(True, True, False, False))
+                d.rounded_rectangle(
+                    box, radius=top_r, fill=color, corners=(True, True, False, False)
+                )
             else:
                 d.rectangle(box, fill=color)
             y -= p * SS
@@ -81,8 +87,11 @@ def draw(size):
 def main():
     images = [draw(s) for s in SIZES]
     images[-1].save(os.path.join(HERE, "agent-cost.png"))
-    images[-1].save(os.path.join(HERE, "agent-cost.ico"), sizes=[(s, s) for s in SIZES],
-                    append_images=images[:-1])
+    images[-1].save(
+        os.path.join(HERE, "agent-cost.ico"),
+        sizes=[(s, s) for s in SIZES],
+        append_images=images[:-1],
+    )
 
 
 if __name__ == "__main__":

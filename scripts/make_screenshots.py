@@ -3,6 +3,7 @@
 Fills a temporary database, puts its summaries into the built page (run `npm run build`
 first) and captures it with headless Edge. Run: python docs/make_screenshots.py [name ...]
 """
+
 import concurrent.futures
 import datetime as dt
 import functools
@@ -23,7 +24,9 @@ sys.path.insert(0, APP)
 import report  # noqa: E402
 import scanner  # noqa: E402
 
-EDGE = os.path.join(os.environ["ProgramFiles(x86)"], "Microsoft", "Edge", "Application", "msedge.exe")
+EDGE = os.path.join(
+    os.environ["ProgramFiles(x86)"], "Microsoft", "Edge", "Application", "msedge.exe"
+)
 
 # provider, model, speed, calls on a busy day, days ago it was in use (from, to), average context and output
 MODELS = [
@@ -38,7 +41,15 @@ MODELS = [
     ("cursor", "grok-4.7", "standard", 60, (40, 0), 50_000, 400),
 ]
 
-PROJECTS = {"web-shop": 9, "mobile-app": 6, "billing-api": 5, "design-system": 3, "data-pipeline": 2, "docs-site": 1, "": 1}
+PROJECTS = {
+    "web-shop": 9,
+    "mobile-app": 6,
+    "billing-api": 5,
+    "design-system": 3,
+    "data-pipeline": 2,
+    "docs-site": 1,
+    "": 1,
+}
 
 # file name, tab, period (days, hourly), provider, chart type or 3D view, clicks after loading, size
 SHOTS = [
@@ -59,8 +70,11 @@ def fill(db):
     rnd = random.Random(7)
     now = dt.datetime.now()
     rows = []
-    days_off = {now.date() - dt.timedelta(days=d) for d in range(1, 160)
-                if rnd.random() < (0.6 if (now.date() - dt.timedelta(days=d)).weekday() >= 5 else 0.05)}
+    days_off = {
+        now.date() - dt.timedelta(days=d)
+        for d in range(1, 160)
+        if rnd.random() < (0.6 if (now.date() - dt.timedelta(days=d)).weekday() >= 5 else 0.05)
+    }
     for provider, model, speed, calls, (oldest, newest), context, output in MODELS:
         for ago in range(oldest, newest - 1, -1):
             date = now.date() - dt.timedelta(days=ago)
@@ -69,18 +83,37 @@ def fill(db):
             busy = rnd.uniform(0.35, 1.2) * (0.12 if date.weekday() >= 5 else 1)
             for i in range(int(calls * busy)):
                 if i % 45 == 0:  # a new session: 45 calls within about an hour
-                    begin = dt.datetime.combine(date, dt.time(6)) + dt.timedelta(hours=min(15, max(1, rnd.gauss(7, 3))))
+                    begin = dt.datetime.combine(date, dt.time(6)) + dt.timedelta(
+                        hours=min(15, max(1, rnd.gauss(7, 3)))
+                    )
                 at = begin + dt.timedelta(minutes=rnd.uniform(0, 70))
                 if at > now:
                     continue
                 written = int(rnd.expovariate(1 / 6000)) if provider == "claude" else 0
-                rows.append((f"demo:{len(rows)}", provider, f"{model}:{ago}:{i // 45}", int(at.timestamp() * 1000),
-                             date.isoformat(), model, speed, None, int(rnd.expovariate(1 / 2500)),
-                             int(context * rnd.uniform(0.3, 1.7)), written, 0, int(rnd.expovariate(1 / output)), 0))
+                rows.append(
+                    (
+                        f"demo:{len(rows)}",
+                        provider,
+                        f"{model}:{ago}:{i // 45}",
+                        int(at.timestamp() * 1000),
+                        date.isoformat(),
+                        model,
+                        speed,
+                        None,
+                        int(rnd.expovariate(1 / 2500)),
+                        int(context * rnd.uniform(0.3, 1.7)),
+                        written,
+                        0,
+                        int(rnd.expovariate(1 / output)),
+                        0,
+                    )
+                )
     db.executemany(scanner.UPSERT, rows)
     for session in sorted({(r[1], r[2]) for r in rows}):
         name = rnd.choices(list(PROJECTS), list(PROJECTS.values()))[0]
-        db.execute("INSERT INTO sessions VALUES (?,?,?)", (*session, name and rf"C:\Users\you\code\{name}"))
+        db.execute(
+            "INSERT INTO sessions VALUES (?,?,?)", (*session, name and rf"C:\Users\you\code\{name}")
+        )
     db.commit()
 
 
@@ -89,7 +122,12 @@ def page(db, tab, args, provider, chart, clicks):
     days, hourly = args
     data = {p: report.summary(db, days or None, p or None, None, hourly) for p in {"", provider}}
     clicks = ([f'.prov[data-p="{provider}"]'] if provider else []) + clicks
-    saved = {"view": tab, "days": f"{days}h" if hourly else str(days), "chartType": chart, "scene": chart}
+    saved = {
+        "view": tab,
+        "days": f"{days}h" if hourly else str(days),
+        "chartType": chart,
+        "scene": chart,
+    }
     stub = f"""<script>
 Object.assign(localStorage, {json.dumps(saved)});
 const DATA = {json.dumps(data)}, INSIGHTS = {json.dumps(report.insights(db, days or None, hourly))};
@@ -103,7 +141,10 @@ addEventListener("load", () => {json.dumps(clicks)}.forEach((c, i) =>
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
-    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".js": "text/javascript",
+    }
 
     def log_message(self, *args):
         pass
@@ -112,11 +153,26 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 def capture(url, out, size, profile):
     for attempt in (1, 2):  # headless Edge sometimes hangs on start
         try:
-            subprocess.run([EDGE, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
-                            "--hide-scrollbars", "--no-first-run", "--lang=en-US", f"--user-data-dir={profile}-{attempt}",
-                            "--force-device-scale-factor=1.5", f"--window-size={size[0]},{size[1]}",
-                            "--virtual-time-budget=5000", f"--screenshot={out}", url],
-                           check=True, capture_output=True, timeout=25)
+            subprocess.run(
+                [
+                    EDGE,
+                    "--headless=new",
+                    "--use-angle=swiftshader",
+                    "--enable-unsafe-swiftshader",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--lang=en-US",
+                    f"--user-data-dir={profile}-{attempt}",
+                    "--force-device-scale-factor=1.5",
+                    f"--window-size={size[0]},{size[1]}",
+                    "--virtual-time-budget=5000",
+                    f"--screenshot={out}",
+                    url,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=25,
+            )
             break
         except subprocess.TimeoutExpired:
             if attempt == 2:
@@ -133,7 +189,9 @@ def main():
         fill(db)
         site = os.path.join(tmp, "site")
         shutil.copytree(os.path.join(APP, "dist"), site)
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=site))
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(Quiet, directory=site)
+        )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         jobs = []
         for name, tab, args, provider, chart, clicks, size in SHOTS:
@@ -141,8 +199,14 @@ def main():
                 continue
             with open(os.path.join(site, name + ".html"), "w", encoding="utf8") as fh:
                 fh.write(page(db, tab, args, provider, chart, clicks))
-            jobs.append((f"http://127.0.0.1:{server.server_port}/{name}.html", os.path.join(HERE, name + ".png"), size,
-                         os.path.join(tmp, "edge-" + name)))
+            jobs.append(
+                (
+                    f"http://127.0.0.1:{server.server_port}/{name}.html",
+                    os.path.join(HERE, name + ".png"),
+                    size,
+                    os.path.join(tmp, "edge-" + name),
+                )
+            )
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             list(pool.map(lambda job: capture(*job), jobs))
         server.shutdown()
