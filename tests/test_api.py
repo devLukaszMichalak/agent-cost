@@ -41,6 +41,7 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[History]:
 def test_reads_the_history_once_for_all_views(api: Api, loads: list[History]) -> None:
     api.get_summary(7)
     api.get_summary(30, "claude")
+    api.get_sessions(7)
     api.get_insights(7)
     assert len(loads) == 1
 

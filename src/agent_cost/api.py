@@ -12,8 +12,9 @@ from agent_cost.pricing import PriceTable, refresh_prices
 from agent_cost.reports.groups import History
 from agent_cost.reports.insights import find_insights
 from agent_cost.reports.period import Period
+from agent_cost.reports.sessions import list_sessions
 from agent_cost.reports.summary import summarize
-from agent_cost.reports.types import Insights, Status, Summary
+from agent_cost.reports.types import Insights, SessionUse, Status, Summary
 from agent_cost.scan import scan
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,17 @@ class Api:
         with closing(store.connect()) as db:
             period = Period.choose(days, hourly, today)
             return summarize(db, self._load_history(db), period, provider)
+
+    def get_sessions(
+        self,
+        days: int | None = None,
+        provider: str | None = None,
+        hourly: bool = False,
+        today: bool = False,
+    ) -> list[SessionUse]:
+        with closing(store.connect()) as db:
+            period = Period.choose(days, hourly, today)
+            return list_sessions(db, self._load_history(db), period, provider)
 
     def get_insights(
         self, days: int | None = None, hourly: bool = False, today: bool = False

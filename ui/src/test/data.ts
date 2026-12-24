@@ -1,6 +1,28 @@
 // Small, valid API replies for tests. Override only what a test is about.
 
-import type { Insights, ModelUse, Project, Summary } from "../api/types.ts";
+import type { Amounts, Insights, ModelUse, Project, SessionUse, Summary } from "../api/types.ts";
+
+/** Usage of a cost, with 1,000 tokens and 2 calls per dollar. */
+export function used(cost: number): Amounts {
+  return { cost, tokens: cost * 1000, calls: cost * 2 };
+}
+
+export function makeSession(overrides: Partial<SessionUse> = {}): SessionUse {
+  return {
+    id: "session",
+    provider: "claude",
+    project: "web-shop",
+    path: "C:\\code\\web-shop",
+    started: new Date(2026, 11, 17, 14, 30).getTime(),
+    ended: new Date(2026, 11, 18, 9, 5).getTime(),
+    activeMinutes: 65,
+    calls: 120,
+    tokens: 1_500_000,
+    cost: 12.5,
+    models: ["opus"],
+    ...overrides,
+  };
+}
 
 export function makeSummary(overrides: Partial<Summary> = {}): Summary {
   return {
@@ -12,9 +34,13 @@ export function makeSummary(overrides: Partial<Summary> = {}): Summary {
     ],
     bucket: "day",
     buckets: [
-      { key: "2026-12-16", providers: { claude: 5 }, models: { opus: 5 } },
+      { key: "2026-12-16", providers: { claude: used(5) }, models: { opus: used(5) } },
       { key: "2026-12-17", providers: {}, models: {} },
-      { key: "2026-12-18", providers: { claude: 15, codex: 10 }, models: { opus: 15, gpt: 10 } },
+      {
+        key: "2026-12-18",
+        providers: { claude: used(15), codex: used(10) },
+        models: { opus: used(15), gpt: used(10) },
+      },
     ],
     totals: {
       processed: 3_000_000,
@@ -24,11 +50,27 @@ export function makeSummary(overrides: Partial<Summary> = {}): Summary {
       output: 100_000,
       savings: 42,
     },
-    byType: { input: 5, cacheRead: 10, cacheWrite: 5, output: 10 },
+    byType: { input: 5, cacheRead: 10, cacheWrite: 5, thinking: 4, written: 6 },
     bySpeed: { standard: 30, fast: 0 },
     models: [
-      { model: "opus", provider: "claude", cost: 20, tokens: 2_000_000, share: 2 / 3 },
-      { model: "gpt", provider: "codex", cost: 10, tokens: 1_000_000, share: 1 / 3 },
+      {
+        model: "opus",
+        provider: "claude",
+        cost: 20,
+        tokens: 2_000_000,
+        calls: 200,
+        share: 2 / 3,
+        priced: true,
+      },
+      {
+        model: "gpt",
+        provider: "codex",
+        cost: 10,
+        tokens: 1_000_000,
+        calls: 100,
+        share: 1 / 3,
+        priced: true,
+      },
     ],
     months: [
       { month: "2026-12", cost: 30, tokens: 3_000_000, providers: { claude: 20, codex: 10 } },

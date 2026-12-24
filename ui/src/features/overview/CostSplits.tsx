@@ -4,12 +4,13 @@ import { SplitBar } from "./SplitBar.tsx";
 /** Cost by type of token and by speed. */
 export function CostSplits(props: { data: Summary }) {
   const byType = () => {
-    const { input, cacheRead, cacheWrite, output } = props.data.byType;
+    const { input, cacheRead, cacheWrite, thinking, written } = props.data.byType;
     return [
       { label: "Input", cost: input, color: "var(--color-type-input)" },
       { label: "Cache read", cost: cacheRead, color: "var(--color-type-read)" },
       { label: "Cache write", cost: cacheWrite, color: "var(--color-type-write)" },
-      { label: "Output", cost: output, color: "var(--color-type-output)" },
+      { label: "Thinking", cost: thinking, color: "var(--color-type-thinking)" },
+      { label: "Written output", cost: written, color: "var(--color-type-output)" },
     ];
   };
   const bySpeed = () => {

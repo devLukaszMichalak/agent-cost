@@ -1,8 +1,10 @@
-// Works out what the cost chart draws. No drawing here.
+// Works out what the chart draws. No drawing here.
 
-import type { ModelShare, ProviderId, Summary } from "../../api/types.ts";
+import type { Amounts, ModelShare, ProviderId, Summary } from "../../api/types.ts";
 import { dayKey, formatDay, formatFullDay, hourName } from "../../lib/format.ts";
 import { modelColor, PROVIDER_COLORS } from "../../lib/providers.ts";
+import { axisSteps } from "./metrics.ts";
+import type { Metric } from "./metrics.ts";
 
 export type Unit = "hour" | "day" | "week";
 export type ChartType = "bar" | "line";
@@ -21,18 +23,19 @@ export interface Point {
   end?: string;
   /** Still ahead, such as the rest of today. */
   future: boolean;
-  /** Cost per series. */
+  /** Amount per series. */
   values: number[];
 }
 
-export interface CostChart {
+export interface UsageChart {
   unit: Unit;
+  metric: Metric;
   series: Series[];
   points: Point[];
 }
 
-interface CostSeries extends Series {
-  cost: (bucket: Summary["buckets"][number]) => number;
+interface ValueSeries extends Series {
+  amounts: (bucket: Summary["buckets"][number]) => Amounts | undefined;
 }
 
 /** Above this many days, days are added up to weeks so that bars stay readable. */
@@ -41,20 +44,22 @@ const MOST_DAYS = 120;
 /** One series per provider, or per model of the chosen provider, or only the chosen model. */
 export function buildChart(
   data: Summary,
+  metric: Metric,
   provider: ProviderId | null,
   model: ModelShare | null,
   now: Date,
-): CostChart {
-  const series = chooseSeries(data, provider, model);
+): UsageChart {
+  const series = chooseSeries(data, metric, provider, model);
   const hourly = data.bucket === "hour";
   const thisHour = `${dayKey(now)}T${String(now.getHours()).padStart(2, "0")}`;
   const points = data.buckets.map((bucket) => ({
     key: bucket.key,
     future: hourly && bucket.key > thisHour,
-    values: series.map((s) => s.cost(bucket)),
+    values: series.map((s) => s.amounts(bucket)?.[metric] ?? 0),
   }));
   const weekly = !hourly && points.length > MOST_DAYS;
   return {
+    metric,
     unit: hourly ? "hour" : weekly ? "week" : "day",
     series: series.map(({ name, color }) => ({ name, color })),
     points: weekly ? foldWeeks(points) : points,
@@ -63,28 +68,29 @@ export function buildChart(
 
 function chooseSeries(
   data: Summary,
+  metric: Metric,
   provider: ProviderId | null,
   model: ModelShare | null,
-): CostSeries[] {
+): ValueSeries[] {
   if (model) return [modelSeries(data, model)];
   if (provider) {
     return data.models
-      .filter((m) => m.provider === provider && m.cost > 0)
+      .filter((m) => m.provider === provider && m[metric] > 0)
       .toSorted((a, b) => rank(data, a) - rank(data, b))
       .map((m) => modelSeries(data, m));
   }
   return data.providers.map(({ id, name }) => ({
     name,
     color: PROVIDER_COLORS[id],
-    cost: (bucket) => bucket.providers[id] ?? 0,
+    amounts: (bucket) => bucket.providers[id],
   }));
 }
 
-function modelSeries(data: Summary, { model, provider }: ModelShare): CostSeries {
+function modelSeries(data: Summary, { model, provider }: ModelShare): ValueSeries {
   return {
     name: model,
     color: modelColor(data.ranks, model, provider),
-    cost: (bucket) => bucket.models[model] ?? 0,
+    amounts: (bucket) => bucket.models[model],
   };
 }
 
@@ -111,7 +117,7 @@ export function pointTotal(point: Point): number {
   return point.values.reduce((sum, value) => sum + value, 0);
 }
 
-export function hasUsage(chart: CostChart): boolean {
+export function hasUsage(chart: UsageChart): boolean {
   return chart.points.some((point) => pointTotal(point) > 0);
 }
 
@@ -133,8 +139,8 @@ export function hourOf(key: string): number {
   return Number(key.slice(11, 13));
 }
 
-/** The end of the cost axis: a round number that fits the highest bar or line. */
-export function axisMaximum(chart: CostChart, type: ChartType): number {
+/** The end of the vertical axis: a round number that fits the highest bar or line. */
+export function axisMaximum(chart: UsageChart, type: ChartType): number {
   // Bars are stacked, so their total has to fit. Lines are drawn separately.
   const highest = Math.max(
     ...chart.points.map((point) =>
@@ -143,6 +149,6 @@ export function axisMaximum(chart: CostChart, type: ChartType): number {
   );
   if (highest <= 0) return 1;
   const power = 10 ** Math.floor(Math.log10(highest));
-  const step = [1, 2, 2.5, 5].find((s) => s >= highest / power) ?? 10;
+  const step = axisSteps(chart.metric).find((s) => s >= highest / power) ?? 10;
   return step * power;
 }

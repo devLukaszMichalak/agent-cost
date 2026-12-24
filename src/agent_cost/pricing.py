@@ -31,11 +31,16 @@ class Tokens(NamedTuple):
     cache_read: int = 0
     cache_write_5m: int = 0
     cache_write_1h: int = 0
-    output: int = 0
+    thinking: int = 0  # hidden reasoning, billed as output
+    written: int = 0  # the rest of the output
 
     @property
     def total(self) -> int:
         return sum(self)
+
+    @property
+    def output(self) -> int:
+        return self.thinking + self.written
 
     @property
     def context(self) -> int:
@@ -49,12 +54,13 @@ class Cost(NamedTuple):
     input: float = 0.0
     cache_read: float = 0.0
     cache_write: float = 0.0
-    output: float = 0.0
+    thinking: float = 0.0
+    written: float = 0.0
     savings: float = 0.0
 
     @property
     def total(self) -> float:
-        return self.input + self.cache_read + self.cache_write + self.output
+        return self.input + self.cache_read + self.cache_write + self.thinking + self.written
 
 
 class PriceTable:
@@ -102,7 +108,8 @@ class PriceTable:
             cache_read=tokens.cache_read * read * times,
             cache_write=(tokens.cache_write_5m * write_5m + tokens.cache_write_1h * write_1h)
             * times,
-            output=tokens.output * output * times,
+            thinking=tokens.thinking * output * times,
+            written=tokens.written * output * times,
             savings=tokens.cache_read * max(0.0, input_ - read) * times,
         )
 

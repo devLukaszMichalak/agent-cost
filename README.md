@@ -17,10 +17,10 @@ The amounts are **estimates at pay-as-you-go API prices**. If you use a subscrip
 ## Features
 
 - **Eight time ranges:** Today, 24h, 7 days (daily or hourly), 30 days, 90 days, 1 year and all time.
-- **Bars or lines:** stacked bars show the total, lines compare agents. Hover for exact amounts.
+- **Cost, tokens or calls:** choose what the chart shows, as stacked bars or as lines. Hover for exact amounts.
 - **Filters:** click an agent to see only its models, or click a model to chart it alone. Press `Esc` to clear the model.
-- **Token details:** cache reads and writes, uncached input, output, and how much caching saved you.
-- **Breakdown by model or by month.**
+- **Token details:** cache reads and writes, uncached input, output, and how much caching saved you. The cost of the models' hidden thinking is shown separately.
+- **Breakdown by model, month or session.** The session list shows each session's project, models, active time and cost, and can be sorted by any of its numbers.
 - **Insights:** a forecast for this month, cost by project, cost per 100 calls for each model, a calendar of the past year, the hours you work, and records such as your busiest day.
 - **3D views:** your year as a skyline, your work week as towers, your models on a timeline and a map, and your projects as a galaxy with sessions in orbit.
 - **History that lasts:** usage stays saved after an agent deletes its old logs. Claude Code does that after 30 days by default.
@@ -37,6 +37,12 @@ The amounts are **estimates at pay-as-you-go API prices**. If you use a subscrip
 ### All time, by month
 
 ![All-time view with weekly bars and a table of cost per agent for each month](docs/months.png)
+
+### Sessions
+
+![Session list sorted by start time, with project, models, active time, calls, tokens and cost](docs/sessions.png)
+
+Active time counts every five minutes in which a session made a call, because a session can stay open for days. Hover a session for its folder, last call and full list of models.
 
 ### Insights
 
@@ -103,7 +109,9 @@ Cursor and Grok Build are shown as one entry, because the Cursor app runs Grok B
 2. **Store.** Each model call is saved once, under a unique key, in a local SQLite database. It holds token counts and project folders, not your conversations or dollar amounts.
 3. **Price.** Costs are worked out when you open a view, using [LiteLLM's price table](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json). When a price changes, your whole history is priced again at the new rate.
 
-Models without a listed price are left out of the total and named at the bottom of the Overview with their token counts.
+Models without a listed price are left out of all costs and named at the bottom of the Overview with their token counts. The Tokens and Calls charts do include them.
+
+Thinking is billed at the output price. Cursor and Grok Build don't record it separately, so theirs counts as written output.
 
 ## Privacy
 

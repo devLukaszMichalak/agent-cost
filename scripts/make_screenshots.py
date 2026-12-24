@@ -28,6 +28,7 @@ from agent_cost.pricing import PriceTable
 from agent_cost.reports.groups import History
 from agent_cost.reports.insights import find_insights
 from agent_cost.reports.period import Period
+from agent_cost.reports.sessions import list_sessions
 from agent_cost.reports.summary import summarize
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,10 +54,17 @@ class Shot:
 
 
 SHOTS = (
-    Shot("overview", 1200, 1185),
+    Shot("overview", 1200, 1240),
     Shot("models", 1200, 395, days=30, provider="claude"),
     Shot("hourly", 1200, 420, days=7, hourly=True, chart="line"),
-    Shot("months", 1200, 1035, days=0, clicks=('[data-value="month"]',)),
+    Shot("months", 1200, 1090, days=0, clicks=('[data-value="month"]',)),
+    Shot(
+        "sessions",
+        1200,
+        1100,
+        days=30,
+        clicks=('[data-value="session"]', '[title="Sort by started"]'),
+    ),
     Shot("insights", 1200, 1690, tab="insights"),
     Shot("3d-year", 1200, 680, tab="3d", scene="year"),
     Shot("3d-week", 1200, 680, tab="3d", scene="week"),
@@ -68,9 +76,10 @@ SHOTS = (
 # Stands in for the Python app. The functions match ui/src/api/client.ts.
 FAKE_APP = """<script>
 Object.assign(localStorage, %(settings)s);
-const SUMMARIES = %(summaries)s, INSIGHTS = %(insights)s;
+const SUMMARIES = %(summaries)s, SESSIONS = %(sessions)s, INSIGHTS = %(insights)s;
 window.pywebview = { api: {
   get_summary: async (days, provider) => SUMMARIES[provider ?? ""],
+  get_sessions: async () => SESSIONS,
   get_insights: async () => INSIGHTS,
   get_status: async () => ({ scanning: false, done: 0, total: 0, error: null,
     last: { files: 0, records: 0, at: Date.now() / 1000 } }),
@@ -127,6 +136,7 @@ def build_page(built: Path, shot: Shot, db: Connection, history: History, now: d
     fake_app = FAKE_APP % {
         "settings": json.dumps(settings),
         "summaries": json.dumps(summaries),
+        "sessions": json.dumps(list_sessions(db, history, period, shot.provider)),
         "insights": json.dumps(find_insights(db, history, period)),
         "clicks": json.dumps([*clicks, *shot.clicks]),
     }

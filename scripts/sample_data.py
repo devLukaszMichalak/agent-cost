@@ -23,6 +23,7 @@ class ModelPlan(NamedTuple):
     context: int  # average tokens per call
     output: int
     speed: str = "standard"
+    thinking: float = 0.35  # share of the output
 
 
 MODELS = (
@@ -34,7 +35,7 @@ MODELS = (
     ModelPlan("codex", "gpt-6.3-astra", 15, 30, 0, 80_000, 700, speed="fast"),
     ModelPlan("antigravity", "gemini-4-hydrogen", 60, 100, 0, 120_000, 1200),
     ModelPlan("antigravity", "gemini-4-helium", 40, 20, 0, 60_000, 1450),
-    ModelPlan("cursor", "grok-4.7", 60, 40, 0, 50_000, 400),
+    ModelPlan("cursor", "grok-4.7", 60, 40, 0, 50_000, 400, thinking=0),
 )
 
 # How often each project is worked on. The empty name is a chat without a project.
@@ -84,6 +85,7 @@ def _calls(
 
 def _call(rnd: random.Random, plan: ModelPlan, session: str, day: dt.date, at: dt.datetime) -> Call:
     written = _about(rnd, 6000) if plan.provider == "claude" else 0
+    output = _about(rnd, plan.output)
     return Call(
         id="",  # numbered later
         provider=plan.provider,
@@ -95,7 +97,8 @@ def _call(rnd: random.Random, plan: ModelPlan, session: str, day: dt.date, at: d
         input=_about(rnd, 2500),
         cache_read=int(plan.context * rnd.uniform(0.3, 1.7)),
         cache_write_5m=written,
-        output=_about(rnd, plan.output),
+        output=output,
+        reasoning=int(output * plan.thinking),
     )
 
 

@@ -27,6 +27,7 @@
   --color-type-input: #8a8a8a;
   --color-type-read: #4a4a4a;
   --color-type-write: #b8b8b8;
+  --color-type-thinking: #7d90ad;
   --color-type-output: #efefef;
 
   /* All agents together, low to high. Blue, because no agent uses it. */

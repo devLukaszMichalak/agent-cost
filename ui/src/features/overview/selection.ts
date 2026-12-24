@@ -6,7 +6,7 @@ import type { ProviderId } from "../../api/types.ts";
 export function createSelection() {
   const [provider, setProvider] = createSignal<ProviderId | null>(null);
   const [model, setModel] = createSignal<string | null>(null);
-  const [breakdown, setBreakdown] = createSignal<"model" | "month">("model");
+  const [breakdown, setBreakdown] = createSignal<"model" | "month" | "session">("model");
   return { provider, setProvider, model, setModel, breakdown, setBreakdown };
 }
 

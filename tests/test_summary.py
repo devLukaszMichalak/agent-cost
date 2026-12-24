@@ -45,21 +45,31 @@ def test_an_hourly_period_can_start_within_an_hour(tmp_path: Path) -> None:
     result = summary(tmp_path, before, after, period=day)
     assert (result["bucket"], result["total"]) == ("hour", 1)
     assert result["buckets"][0]["key"] == "2026-12-16T14"
-    assert result["buckets"][0]["models"] == {"opus": 1}
+    assert result["buckets"][0]["models"] == {"opus": {"cost": 1, "tokens": 1, "calls": 1}}
 
 
 def test_the_chart_has_a_bucket_for_every_day(tmp_path: Path) -> None:
     result = summary(tmp_path, CLAUDE, CODEX)
     assert len(result["buckets"]) == 7
     assert result["buckets"][0]["providers"] == {}
-    assert result["buckets"][-1]["providers"] == {"claude": 3, "codex": 1}
+    assert result["buckets"][-1]["providers"] == {
+        "claude": {"cost": 3, "tokens": 3, "calls": 1},
+        "codex": {"cost": 1, "tokens": 1, "calls": 1},
+    }
 
 
 def test_splits_cost_by_type_and_speed(tmp_path: Path) -> None:
-    every_type = make_call(input=1, cache_read=10, cache_write_5m=1, cache_write_1h=1, output=1)
+    every_type = make_call(input=1, cache_read=10, cache_write_5m=1, cache_write_1h=1, output=3)
+    every_type = every_type._replace(reasoning=2)
     result = summary(tmp_path, every_type, make_call(speed="fast"))
-    assert result["byType"] == {"input": 2, "cacheRead": 1, "cacheWrite": 6, "output": 10}
-    assert result["bySpeed"] == {"standard": 18, "fast": 1}
+    assert result["byType"] == {
+        "input": 2,
+        "cacheRead": 1,
+        "cacheWrite": 6,
+        "thinking": 20,
+        "written": 10,
+    }
+    assert result["bySpeed"] == {"standard": 38, "fast": 1}
 
 
 def test_counts_tokens(tmp_path: Path) -> None:
@@ -80,6 +90,16 @@ def test_lists_models_without_a_price(tmp_path: Path) -> None:
     result = summary(tmp_path, make_call(model="secret", input=5), make_call(model=None, input=2))
     assert result["total"] == 0
     assert result["unpriced"] == {"secret": 5, "unknown model": 2}
+
+
+def test_charts_the_tokens_and_calls_of_models_without_a_price(tmp_path: Path) -> None:
+    result = summary(tmp_path, make_call(model="secret", input=5), CLAUDE)
+    assert result["buckets"][-1]["providers"]["claude"] == {"cost": 3, "tokens": 8, "calls": 2}
+    assert result["buckets"][-1]["models"]["secret"] == {"cost": 0, "tokens": 5, "calls": 1}
+    assert [(m["model"], m["priced"]) for m in result["models"]] == [
+        ("opus", True),
+        ("secret", False),
+    ]
 
 
 def test_ranks_models_by_recent_cost_whatever_the_period(tmp_path: Path) -> None:

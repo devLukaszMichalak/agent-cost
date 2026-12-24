@@ -12,12 +12,18 @@ class ProviderShare(TypedDict):
     share: float
 
 
+class Amounts(TypedDict):
+    cost: float
+    tokens: int
+    calls: int
+
+
 class Bucket(TypedDict):
     """One bar of the chart: a day, or an hour such as 2026-12-17T14."""
 
     key: str
-    providers: dict[str, float]
-    models: dict[str, float]
+    providers: dict[str, Amounts]
+    models: dict[str, Amounts]
 
 
 class ModelShare(TypedDict):
@@ -25,7 +31,9 @@ class ModelShare(TypedDict):
     provider: str
     cost: float
     tokens: int
+    calls: int
     share: float
+    priced: bool  # False if the price table does not list the model
 
 
 class Month(TypedDict):
@@ -48,7 +56,8 @@ class CostByType(TypedDict):
     input: float
     cacheRead: float
     cacheWrite: float
-    output: float
+    thinking: float
+    written: float
 
 
 class CostBySpeed(TypedDict):
@@ -78,6 +87,22 @@ class Summary(TypedDict):
     unpriced: dict[str, int]
     ranks: dict[str, list[str]]
     store: StoreInfo
+
+
+class SessionUse(TypedDict):
+    """A row of the session list."""
+
+    id: str
+    provider: str
+    project: str
+    path: str
+    started: int  # epoch milliseconds, also when that was before the period
+    ended: int
+    activeMinutes: int
+    calls: int
+    tokens: int
+    cost: float | None  # None if none of its models has a price
+    models: list[str]  # most expensive first
 
 
 class BusiestDay(TypedDict):

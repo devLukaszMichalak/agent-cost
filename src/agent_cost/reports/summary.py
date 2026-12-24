@@ -10,6 +10,7 @@ from agent_cost.reports.groups import Group, History
 from agent_cost.reports.models import rank_models
 from agent_cost.reports.period import Period
 from agent_cost.reports.types import (
+    Amounts,
     Bucket,
     CostBySpeed,
     CostByType,
@@ -20,6 +21,8 @@ from agent_cost.reports.types import (
     TokenTotals,
 )
 from agent_cost.usage import PROVIDERS
+
+UNKNOWN_MODEL = "unknown model"
 
 
 def summarize(
@@ -44,7 +47,8 @@ def summarize(
             input=by_type.input,
             cacheRead=by_type.cache_read,
             cacheWrite=by_type.cache_write,
-            output=by_type.output,
+            thinking=by_type.thinking,
+            written=by_type.written,
         ),
         "bySpeed": CostBySpeed(
             standard=sum(g.dollars for g in groups if g.speed != "fast"),
@@ -88,13 +92,17 @@ def _buckets(groups: Iterable[Group], period: Period, first_day: str | None) -> 
     }
     for group in groups:
         bucket = by_key.get(f"{group.day}T{group.hour:02d}" if period.by_hour else group.day)
-        if bucket and group.dollars and group.model:
-            for costs, name in (
-                (bucket["providers"], group.provider),
-                (bucket["models"], group.model),
-            ):
-                costs[name] = costs.get(name, 0.0) + group.dollars
+        if bucket:
+            _add(bucket["providers"], group.provider, group)
+            _add(bucket["models"], group.model or UNKNOWN_MODEL, group)
     return list(by_key.values())
+
+
+def _add(amounts: dict[str, Amounts], name: str, group: Group) -> None:
+    entry = amounts.setdefault(name, {"cost": 0.0, "tokens": 0, "calls": 0})
+    entry["cost"] += group.dollars
+    entry["tokens"] += group.tokens.total
+    entry["calls"] += group.calls
 
 
 def _by_type(groups: Iterable[Group]) -> Cost:
@@ -116,20 +124,22 @@ def _token_totals(groups: list[Group], savings: float) -> TokenTotals:
 def _models(groups: Iterable[Group], total: float) -> list[ModelShare]:
     models: dict[tuple[str, str], ModelShare] = {}
     for group in groups:
-        if group.cost is None or not group.model:
-            continue
+        name = group.model or UNKNOWN_MODEL
         entry = models.setdefault(
-            (group.provider, group.model),
+            (group.provider, name),
             {
-                "model": group.model,
+                "model": name,
                 "provider": group.provider,
                 "cost": 0.0,
                 "tokens": 0,
+                "calls": 0,
                 "share": 0,
+                "priced": group.cost is not None,
             },
         )
         entry["cost"] += group.dollars
         entry["tokens"] += group.tokens.total
+        entry["calls"] += group.calls
     for entry in models.values():
         entry["share"] = entry["cost"] / total if total else 0.0
     return sorted(models.values(), key=lambda entry: -entry["cost"])
@@ -155,5 +165,5 @@ def _unpriced(groups: Iterable[Group]) -> dict[str, int]:
     tokens: defaultdict[str, int] = defaultdict(int)
     for group in groups:
         if group.cost is None and group.tokens.total:
-            tokens[group.model or "unknown model"] += group.tokens.total
+            tokens[group.model or UNKNOWN_MODEL] += group.tokens.total
     return dict(tokens)

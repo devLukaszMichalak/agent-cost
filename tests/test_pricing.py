@@ -46,10 +46,13 @@ def test_each_kind_of_token_has_its_own_price() -> None:
         "cache_creation_input_token_cost": 3.0,
         "cache_creation_input_token_cost_above_1hr": 4.0,
     }
-    tokens = Tokens(input=1, cache_read=1, cache_write_5m=1, cache_write_1h=1, output=1)
+    tokens = Tokens(
+        input=1, cache_read=1, cache_write_5m=1, cache_write_1h=1, thinking=1, written=2
+    )
     result = cost(tokens, rates)
-    assert (result.input, result.cache_read, result.cache_write, result.output) == (2, 0.5, 7, 10)
-    assert result.total == 19.5
+    assert (result.input, result.cache_read, result.cache_write) == (2, 0.5, 7)
+    assert (result.thinking, result.written) == (10, 20)
+    assert result.total == 39.5
 
 
 def test_caching_saves_the_difference_to_the_input_price() -> None:
@@ -69,7 +72,7 @@ def test_codex_has_its_own_price_for_fast_mode() -> None:
         "cache_read_input_token_cost": 0.5,
         "cache_read_input_token_cost_priority": 1.0,
     }
-    tokens = Tokens(input=1, cache_read=1, output=1)
+    tokens = Tokens(input=1, cache_read=1, written=1)
     assert cost(tokens, rates, "codex", "fast").total == 5 + 1 + 20
     assert cost(tokens, rates, "codex", "standard").total == 2 + 0.5 + 10
 

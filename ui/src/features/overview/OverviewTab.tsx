@@ -19,7 +19,7 @@ interface Props {
   selection: Selection;
 }
 
-/** Total cost, a chart over time, and breakdowns by provider, model and month. */
+/** Total cost, a chart over time, and breakdowns by provider, model, month and session. */
 export function OverviewTab(props: Props) {
   const data = createMemo(() => load(props.period, props.selection.provider(), props.scans));
   // The chosen model may have no usage in this period.
@@ -59,7 +59,12 @@ export function OverviewTab(props: Props) {
       </div>
       <Totals totals={data().totals} />
       <CostSplits data={data()} />
-      <Breakdown data={data()} selection={props.selection} />
+      <Breakdown
+        data={data()}
+        selection={props.selection}
+        period={props.period}
+        scans={props.scans}
+      />
       <StoreFooter store={data().store} unpriced={data().unpriced} />
     </main>
   );

@@ -1,14 +1,15 @@
-// The ECharts settings for the cost chart.
+// The ECharts settings for the chart.
 
 import type { BarSeriesOption, LineSeriesOption } from "echarts/charts";
 import type { GridComponentOption, TooltipComponentOption } from "echarts/components";
 import type { ComposeOption } from "echarts/core";
 
-import { formatDay, hourName, usdShort } from "../../lib/format.ts";
+import { formatDay, hourName } from "../../lib/format.ts";
 import { resolveColor } from "../../lib/providers.ts";
 import { axisMaximum, hourOf } from "./chartData.ts";
-import type { ChartType, CostChart, Point } from "./chartData.ts";
+import type { ChartType, UsageChart, Point } from "./chartData.ts";
 import { tooltipHtml } from "./chartTooltip.ts";
+import { formatAxis } from "./metrics.ts";
 
 export type ChartOptions = ComposeOption<
   BarSeriesOption | LineSeriesOption | GridComponentOption | TooltipComponentOption
@@ -19,7 +20,7 @@ const MOST_HOURS = 48;
 const ANIMATION = 300; // milliseconds
 const LABEL_SIZE = 11;
 
-export function chartOptions(chart: CostChart, type: ChartType): ChartOptions {
+export function chartOptions(chart: UsageChart, type: ChartType): ChartOptions {
   const maximum = axisMaximum(chart, type);
   const grid = resolveColor("var(--color-grid)");
   const label = { color: resolveColor("var(--color-faint)"), fontSize: LABEL_SIZE };
@@ -42,7 +43,11 @@ export function chartOptions(chart: CostChart, type: ChartType): ChartOptions {
       min: 0,
       max: maximum,
       interval: maximum / 2,
-      axisLabel: { ...label, formatter: usdShort, margin: 8 },
+      axisLabel: {
+        ...label,
+        formatter: (value: number) => formatAxis(value, chart.metric),
+        margin: 8,
+      },
       splitLine: { lineStyle: { color: grid, type: [2, 3] } },
     },
     tooltip: tooltip(chart, type),
@@ -50,7 +55,7 @@ export function chartOptions(chart: CostChart, type: ChartType): ChartOptions {
   };
 }
 
-function namesDays(chart: CostChart): boolean {
+function namesDays(chart: UsageChart): boolean {
   return chart.unit === "hour" && chart.points.length > MOST_HOURS;
 }
 
@@ -58,7 +63,7 @@ function isMidnight(_index: number, key: string): boolean {
   return hourOf(key) === 0;
 }
 
-function timeLabels(chart: CostChart) {
+function timeLabels(chart: UsageChart) {
   if (namesDays(chart)) {
     return {
       interval: isMidnight,
@@ -76,7 +81,7 @@ function timeLabels(chart: CostChart) {
   return { hideOverlap: true, formatter: (key: string) => formatDay(key).toUpperCase() };
 }
 
-function tooltip(chart: CostChart, type: ChartType): TooltipComponentOption {
+function tooltip(chart: UsageChart, type: ChartType): TooltipComponentOption {
   return {
     trigger: "axis",
     confine: true,
@@ -98,7 +103,7 @@ function tooltip(chart: CostChart, type: ChartType): TooltipComponentOption {
   };
 }
 
-function lines({ series, points }: CostChart): LineSeriesOption[] {
+function lines({ series, points }: UsageChart): LineSeriesOption[] {
   return series.map(({ name, color }, index) => ({
     name,
     type: "line",
@@ -112,13 +117,13 @@ function lines({ series, points }: CostChart): LineSeriesOption[] {
   }));
 }
 
-function bars({ series, points }: CostChart): BarSeriesOption[] {
+function bars({ series, points }: UsageChart): BarSeriesOption[] {
   const background = resolveColor("var(--color-bg)");
   const gap = points.length <= 60 ? 1 : 0; // separates the segments of a bar
   return series.map(({ name, color }, index) => ({
     name,
     type: "bar",
-    stack: "cost",
+    stack: "all",
     color: resolveColor(color),
     barMaxWidth: 22,
     barCategoryGap: "20%",

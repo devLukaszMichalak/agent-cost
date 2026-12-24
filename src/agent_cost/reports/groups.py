@@ -15,7 +15,9 @@ QUERY = """
 SELECT provider, model, session, day,
        CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
        speed, geo, count(*),
-       sum(input), sum(cache_read), sum(cache_write_5m), sum(cache_write_1h), sum(output)
+       min(ts), max(ts),
+       sum(input), sum(cache_read), sum(cache_write_5m), sum(cache_write_1h),
+       sum(min(reasoning, output)), sum(max(0, output - reasoning))
 FROM usage
 WHERE ts >= ?
 GROUP BY provider, model, session, day, hour, speed, geo
@@ -32,6 +34,8 @@ class Group(NamedTuple):
     hour: int
     speed: str
     calls: int
+    first: int  # time of the first and last call, in epoch milliseconds
+    last: int
     tokens: Tokens
     cost: Cost | None  # None when the model has no price
 
@@ -60,12 +64,22 @@ class History:
 
 def load_groups(db: sqlite3.Connection, prices: PriceTable, since: int = 0) -> list[Group]:
     groups = []
-    for provider, model, session, day, hour, speed, geo, calls, *counts in db.execute(
-        QUERY, (since,)
-    ):
+    for row in db.execute(QUERY, (since,)):
+        provider, model, session, day, hour, speed, geo, calls, first, last, *counts = row
         tokens = Tokens(*counts)
-        cost = prices.cost(provider, model, speed, geo, tokens)
         groups.append(
-            Group(provider, model, session, day, hour, speed or "standard", calls, tokens, cost)
+            Group(
+                provider=provider,
+                model=model,
+                session=session,
+                day=day,
+                hour=hour,
+                speed=speed or "standard",
+                calls=calls,
+                first=first,
+                last=last,
+                tokens=tokens,
+                cost=prices.cost(provider, model, speed, geo, tokens),
+            )
         )
     return groups

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import type { CostChart, Point } from "./chartData.ts";
+import type { UsageChart, Point } from "./chartData.ts";
 import { chartOptions } from "./chartOptions.ts";
 import { tooltipHtml } from "./chartTooltip.ts";
 
@@ -9,9 +9,14 @@ const SERIES = [
   { name: "<two>", color: "#222222" },
 ];
 
-function chartOf(points: Partial<Point>[], unit: CostChart["unit"] = "day"): CostChart {
+function chartOf(points: Partial<Point>[], unit: UsageChart["unit"] = "day"): UsageChart {
   const defaults = { key: "2026-12-17", future: false, values: [1, 2] };
-  return { unit, series: SERIES, points: points.map((p) => ({ ...defaults, ...p })) };
+  return {
+    unit,
+    metric: "cost",
+    series: SERIES,
+    points: points.map((p) => ({ ...defaults, ...p })),
+  };
 }
 
 it("rounds only the top segment of each bar", () => {
@@ -60,4 +65,13 @@ it("says that an hour still ahead has no value yet", () => {
   const html = point ? tooltipHtml(chartOf([{}], "hour"), point) : "";
   expect(html).toContain("Not yet");
   expect(html).not.toContain("$");
+});
+
+it("writes tokens and calls without a dollar sign", () => {
+  const [point] = chartOf([{ values: [1_200_000, 300] }]).points;
+  const chart = chartOf([{}]);
+  if (!point) throw new Error("no point");
+  expect(tooltipHtml({ ...chart, metric: "tokens" }, point)).toContain("1.2M");
+  expect(tooltipHtml({ ...chart, metric: "calls" }, point)).toContain("1,200,300");
+  expect(tooltipHtml({ ...chart, metric: "calls" }, point)).not.toContain("$");
 });

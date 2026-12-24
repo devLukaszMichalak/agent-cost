@@ -11,7 +11,7 @@ interface Props {
   onSelect: (model: string | null) => void;
 }
 
-/** Cost per model. Clicking a row shows only that model in the chart, or all of them again. */
+/** Cost per model with a price. Clicking a row shows only that model in the chart, or all of them again. */
 export function ModelTable(props: Props) {
   return (
     <table class="w-full border-collapse">
@@ -25,7 +25,10 @@ export function ModelTable(props: Props) {
         </tr>
       </thead>
       <tbody>
-        <For each={props.data.models} keyed={(row) => `${row.provider}/${row.model}`}>
+        <For
+          each={props.data.models.filter((model) => model.priced)}
+          keyed={(row) => `${row.provider}/${row.model}`}
+        >
           {(row, index) => (
             <Row
               row={row()}

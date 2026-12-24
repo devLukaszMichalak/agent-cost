@@ -5,13 +5,13 @@ import type { EChartsType } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { createEffect, onSettled } from "solid-js";
 
-import type { ChartType, CostChart } from "./chartData.ts";
+import type { ChartType, UsageChart } from "./chartData.ts";
 import { chartOptions } from "./chartOptions.ts";
 
 useParts([BarChart, LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 /** Draws the chart with ECharts. */
-export function CostPlot(props: { chart: CostChart; type: ChartType }) {
+export function UsagePlot(props: { chart: UsageChart; type: ChartType }) {
   let host: HTMLDivElement | undefined;
   let plot: EChartsType | undefined;
 

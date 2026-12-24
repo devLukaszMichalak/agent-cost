@@ -1,7 +1,7 @@
 // What the app sends to the page. Keep in step with src/agent_cost/reports/types.py.
 
 export type ProviderId = "claude" | "codex" | "antigravity" | "cursor";
-type PerProvider = Partial<Record<ProviderId, number>>;
+type PerProvider<T = number> = Partial<Record<ProviderId, T>>;
 /** Each provider's models, ordered by recent cost. */
 export type Ranks = Partial<Record<ProviderId, string[]>>;
 
@@ -14,11 +14,17 @@ export interface ProviderShare {
   share: number;
 }
 
+export interface Amounts {
+  cost: number;
+  tokens: number;
+  calls: number;
+}
+
 /** One bar of the chart. The key is a day, or an hour such as 2026-12-17T14. */
 export interface Bucket {
   key: string;
-  providers: PerProvider;
-  models: Record<string, number>;
+  providers: PerProvider<Amounts>;
+  models: Record<string, Amounts>;
 }
 
 export interface ModelShare {
@@ -26,7 +32,10 @@ export interface ModelShare {
   provider: ProviderId;
   cost: number;
   tokens: number;
+  calls: number;
   share: number;
+  /** False if the price table does not list the model. */
+  priced: boolean;
 }
 
 export interface Month {
@@ -51,7 +60,15 @@ export interface Summary {
     output: number;
     savings: number;
   };
-  byType: { input: number; cacheRead: number; cacheWrite: number; output: number };
+  byType: {
+    input: number;
+    cacheRead: number;
+    cacheWrite: number;
+    /** Hidden reasoning, billed as output. */
+    thinking: number;
+    /** The rest of the output. */
+    written: number;
+  };
   bySpeed: { standard: number; fast: number };
   models: ModelShare[];
   months: Month[];
@@ -59,6 +76,24 @@ export interface Summary {
   unpriced: Record<string, number>;
   ranks: Ranks;
   store: { records: number; firstDay: string | null; dataDir: string };
+}
+
+/** A row of the session list. */
+export interface SessionUse {
+  id: string;
+  provider: ProviderId;
+  project: string;
+  path: string;
+  /** Epoch milliseconds, also when that was before the period. */
+  started: number;
+  ended: number;
+  activeMinutes: number;
+  calls: number;
+  tokens: number;
+  /** Null if none of its models has a price. */
+  cost: number | null;
+  /** Most expensive first. */
+  models: string[];
 }
 
 export interface Activity {
