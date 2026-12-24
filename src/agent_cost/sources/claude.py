@@ -1,14 +1,14 @@
 """Claude Code: one JSON object per line in ~/.claude/projects."""
 
-import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from agent_cost.paths import HOME
+from agent_cost.sources.lines import parse_object
 from agent_cost.usage import Call, ParsedLog, State, local_day, parse_time
 
-MARKERS = (b'"usage"',)  # only lines containing one of these can matter
+MARKERS = (b'"usage"',)
 
 
 def find_logs() -> Iterator[Path]:
@@ -18,14 +18,9 @@ def find_logs() -> Iterator[Path]:
 def parse(lines: Iterable[bytes], state: State, _path: Path) -> ParsedLog:
     log = ParsedLog(state=state)
     for line in lines:
-        if MARKERS[0] not in line:
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        call = _call(entry)
-        if not call:
+        entry = parse_object(line)
+        call = _call(entry) if entry else None
+        if not entry or not call:
             continue
         log.calls.append(call)
         if entry.get("cwd"):

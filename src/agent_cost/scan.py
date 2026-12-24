@@ -11,7 +11,7 @@ from typing import NamedTuple, TypedDict
 
 from agent_cost import store
 from agent_cost.sources import antigravity, claude, codex, cursor, grok
-from agent_cost.sources.lines import read_lines
+from agent_cost.sources.lines import find_lines, read_new
 from agent_cost.usage import ParsedLog, State
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ class GrowingLogs:
     """Logs that agents append lines to. Only the new lines are read."""
 
     find: Callable[[], Iterable[Path]]
+    markers: tuple[bytes, ...]  # only lines containing one of these matter
     parse: Callable[[Iterable[bytes], State, Path], ParsedLog]
 
 
@@ -36,8 +37,8 @@ class WholeFiles:
 
 
 SOURCES: tuple[GrowingLogs | WholeFiles, ...] = (
-    GrowingLogs(claude.find_logs, claude.parse),
-    GrowingLogs(codex.find_logs, codex.parse),
+    GrowingLogs(claude.find_logs, claude.MARKERS, claude.parse),
+    GrowingLogs(codex.find_logs, codex.MARKERS, codex.parse),
     WholeFiles(antigravity.find_files, antigravity.parse),
     WholeFiles(cursor.find_files, cursor.parse),
     WholeFiles(grok.find_files, grok.parse),
@@ -131,7 +132,8 @@ def _read(db: sqlite3.Connection, file: _Changed) -> None:
         state: State = {}
         if file.before and file.before.offset and file.size >= file.before.size:
             offset, state = file.before.offset, file.before.state
-        lines, offset = read_lines(file.path, offset)
+        data, offset = read_new(file.path, offset)
+        lines = find_lines(data, file.source.markers)
         found = file.source.parse(lines, state, file.path)
     else:
         found = file.source.parse(file.path)

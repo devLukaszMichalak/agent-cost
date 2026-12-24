@@ -5,12 +5,12 @@ Older logs only have the counter. Every line is judged by the lines before it, n
 ones, so the result does not depend on how many scans a log is read in.
 """
 
-import json
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from agent_cost.paths import HOME
+from agent_cost.sources.lines import parse_object
 from agent_cost.usage import Call, ParsedLog, State, local_day, parse_time
 
 MARKERS = (
@@ -33,11 +33,8 @@ def find_logs() -> Iterator[Path]:
 def parse(lines: Iterable[bytes], state: State, path: Path) -> ParsedLog:
     reader = _Reader(state, path)
     for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry.get("payload"), dict):
+        entry = parse_object(line)
+        if entry and isinstance(entry.get("payload"), dict):
             reader.read(entry["type"], entry["payload"], entry)
     reader.log.state = reader.state()
     return reader.log

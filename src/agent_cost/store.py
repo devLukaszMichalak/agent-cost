@@ -58,6 +58,8 @@ def connect(path: Path = DATABASE) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, check_same_thread=False)
     db.execute("PRAGMA journal_mode=WAL")
+    # Waits for the disk far less often. After a power cut the last files are read again.
+    db.execute("PRAGMA synchronous=NORMAL")
     db.executescript(SCHEMA)
     return db
 
