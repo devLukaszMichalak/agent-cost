@@ -65,21 +65,23 @@ Drag to turn, scroll to zoom, and hover for details. The timeline shows your 12 
 You need:
 
 - Windows 10 or 11 with the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (included in Windows 11)
-- [Python](https://www.python.org/downloads/) 3.10 or newer
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python and the Python packages
 - [Node.js](https://nodejs.org) 20.19+ or 22.12+, only to build the page
 
 ```sh
 git clone https://github.com/devLukaszMichalak/agent-cost.git
 cd agent-cost
-pip install -r requirements.txt
+uv sync --no-dev
 npm install
 npm run build
-python install.py
+uv run --no-dev python install.py
 ```
 
-`install.py` adds **Agent Cost** shortcuts to the Desktop and the Start menu. They point to this folder, so run it again if you move the folder. To start the app without a shortcut, run `pythonw app.py`.
+`install.py` adds **Agent Cost** shortcuts to the Desktop and the Start menu. They point to this folder, so run it again if you move the folder. To start the app without a shortcut, run `uv run --no-dev pythonw app.py`.
 
-To update, run `git pull`, then `pip install -r requirements.txt`, `npm install` and `npm run build`, and restart the app.
+Without uv, use Python 3.11 or newer: run `pip install .` instead of `uv sync --no-dev`, and leave out `uv run --no-dev` in the other commands.
+
+To update, run `git pull`, then `uv sync --no-dev`, `npm install` and `npm run build`, and restart the app.
 
 ## Supported agents
 
@@ -121,33 +123,50 @@ Everything is kept in `%LOCALAPPDATA%\AgentCost\`:
 - **"The page is not built yet":** run `npm install` and `npm run build` in the app folder, then reopen the app.
 - **An agent is missing or too low:** press **Rescan**, then check the coverage table above.
 - **The 3D tab says 3D graphics are not available:** it needs WebGL, so update your graphics driver. The other tabs work without it.
-- **The window doesn't open:** look at the end of `%LOCALAPPDATA%\AgentCost\app.log`. If nothing was logged, run `python app.py` in a terminal, which shows errors such as a missing package.
+- **The window doesn't open:** look at the end of `%LOCALAPPDATA%\AgentCost\app.log`. If nothing was logged, run `uv run --no-dev python app.py` in a terminal, which shows errors such as a missing package.
 
 ## Development
 
-The window is [pywebview](https://pywebview.flowrl.com) (Edge WebView2) and the logic is Python. The page is plain JavaScript with [ECharts](https://echarts.apache.org) and [three.js](https://threejs.org), bundled by [Vite](https://vite.dev).
+The window is [pywebview](https://pywebview.flowrl.com) (Edge WebView2) and the logic is Python. The page is TypeScript with [Solid](https://www.solidjs.com) and [Tailwind CSS](https://tailwindcss.com). [ECharts](https://echarts.apache.org) and [three.js](https://threejs.org) draw the charts, and [Vite](https://vite.dev) bundles it all.
 
 For live reload while you edit the page, run `npm run dev`, then start the app from a second PowerShell window:
 
 ```powershell
 $env:AGENT_COST_DEV_URL = "http://localhost:5173"
-python app.py
+uv run python app.py
 ```
 
-| File | Purpose |
+### Checks
+
+Run these before you commit:
+
+| | Page | Python |
+|---|---|---|
+| Format | `npm run format` ([oxfmt](https://oxc.rs/docs/guide/usage/formatter)) | `uv run ruff format` |
+| Lint | `npm run lint` ([oxlint](https://oxc.rs/docs/guide/usage/linter)) | `uv run ruff check` |
+| Types | `npm run typecheck` | `uv run mypy` |
+| Structure | part of `npm run lint` | `uv run lint-imports` |
+| Tests | `npm test` ([Vitest](https://vitest.dev)) | `uv run pytest` |
+
+`npm run check` runs every check for the page. The structure rules keep lower layers independent of higher ones: for example, `lib/` can't use a tab, tabs can't use each other, and a log reader can't use the reports.
+
+### Where things are
+
+| Path | Purpose |
 |---|---|
-| `app.py` | The window, background scan, and the API the page calls |
-| `scanner.py` | Reads each agent's logs into SQLite |
-| `pbwire.py` | Small protobuf decoder for Antigravity's data |
-| `report.py` | Price lookup and summaries |
-| `ui/index.html` | Page layout and styles |
-| `ui/src/main.js`, `ui/src/insights.js` | The Overview and Insights tabs |
-| `ui/src/space.js` | The 3D tab, loaded when it is first opened |
-| `ui/src/format.js` | Names, colors, number formats and hover boxes the tabs share |
-| `vite.config.js`, `package.json` | Build of `ui/` into `dist/` |
-| `install.py` | Creates the shortcuts |
-| `assets/make_icon.py` | Redraws the app icon (needs Pillow) |
-| `docs/make_screenshots.py` | Retakes the screenshots above with sample data (needs Edge and a built page) |
+| `src/agent_cost/window.py`, `api.py` | The window, and the functions the page can call |
+| `src/agent_cost/scan.py`, `store.py` | Finds new log data and keeps it in SQLite |
+| `src/agent_cost/sources/` | One reader per agent |
+| `src/agent_cost/pricing.py`, `reports/` | Price lookup, and the numbers for each tab |
+| `ui/src/App.tsx`, `Header.tsx` | The page's frame: tabs, periods and scan status |
+| `ui/src/features/` | One folder per tab: `overview`, `insights` and `space` (3D, loaded when first opened) |
+| `ui/src/components/`, `lib/`, `api/` | Shared parts, formats and colors, and calls into Python |
+| `ui/src/styles.css` | Colors and fonts for Tailwind |
+| `tests/`, `ui/src/**/*.test.ts(x)` | Tests |
+| `scripts/` | Redraw the icon, and retake the screenshots above with sample data: `uv run python scripts/make_screenshots.py` (needs Edge and a built page) |
+| `app.py`, `install.py` | Start the app, and create the shortcuts |
+
+The data the page receives is described twice, in `src/agent_cost/reports/types.py` and `ui/src/api/types.ts`. Change both together.
 
 ## Credits
 
