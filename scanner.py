@@ -2,7 +2,7 @@
 
 Every model call becomes one row in `usage`, keyed so the same call is never counted
 twice (Claude: message id + request id; Codex: response id or token-counter snapshot).
-Rows are never deleted, so the history outlives the agents' own log cleanup.
+Calls are never deleted, so the history outlives the agents' own log cleanup.
 `files` remembers how far each log was read, so a rescan only reads what is new.
 `sessions` remembers which project each session ran in.
 """
@@ -156,6 +156,7 @@ def parse_codex(lines, state, path):
     model, tier = state.get("model"), state.get("tier", "default")
     last_total = state.get("last_total")
     has_rec = state.get("has_rec", False)
+    copied = state.get("copied")
     for line in lines:
         try:
             o = json.loads(line)
@@ -181,14 +182,21 @@ def parse_codex(lines, state, path):
             rows.append(_codex_row(key, sid, o["timestamp"], p.get("model") or model, tier, p["usage"]))
         elif t == "event_msg" and p.get("type") == "token_count" and p.get("info") and not has_rec:
             info = p["info"]
-            tot = info.get("total_token_usage")
-            if tot != last_total and info.get("last_token_usage"):
+            tot, last = info.get("total_token_usage"), info.get("last_token_usage")
+            if tot != last_total and last:
                 key = f"codex:{sid}:tc:{(tot or {}).get('total_tokens')}"
-                rows.append(_codex_row(key, sid, o["timestamp"], model, tier, info["last_token_usage"]))
+                # A sub-agent's log can open with its parent's counter. It shows as a first counter
+                # whose total already holds more than its own call, and the parent's log has that call.
+                if last_total is None and tot and tot.get("total_tokens") != last.get("total_tokens"):
+                    copied = key
+                else:
+                    rows.append(_codex_row(key, sid, o["timestamp"], model, tier, last))
             last_total = tot
-    if has_rec:  # newer logs: token_usage_record is authoritative, drop counter-derived rows
-        rows = [r for r in rows if ":tc:" not in r[0]]
-    return rows, folders, {"sid": sid, "model": model, "tier": tier, "last_total": last_total, "has_rec": has_rec}
+    # Counters are ignored from the first token_usage_record on, because newer logs write both for
+    # each call. Every line is judged by the lines before it, never by later ones, so the result
+    # does not depend on how many scans a log is read in.
+    return rows, folders, {"sid": sid, "model": model, "tier": tier, "last_total": last_total,
+                           "has_rec": has_rec, "copied": copied}
 
 
 def _codex_row(key, sid, ts_s, model, tier, u):
@@ -342,7 +350,7 @@ def parse_grok(path):
     return rows, folders
 
 
-PARSER_VERSION = 3  # raise when a parser changes, so logs that were already read are read once more
+PARSER_VERSION = 4  # raise when a parser changes, so logs that were already read are read once more
 DB_STATE = json.dumps({"v": PARSER_VERSION})
 
 
@@ -438,6 +446,8 @@ def scan(db, progress=None):
                 print("skip", path, e)
                 continue
             _save(db, rows, folders)
+            if state.get("copied"):  # earlier versions stored it as a call
+                db.execute("DELETE FROM usage WHERE id = ?", (state["copied"],))
             db.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?)",
                        (path, st.st_size, st.st_mtime, new_offset, json.dumps({**state, "v": PARSER_VERSION})))
             db.commit()
