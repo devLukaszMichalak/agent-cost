@@ -1,9 +1,10 @@
-// What each model cost over time: a row per model, a column per day or week.
-
 import type { Insights, ModelUse, Ranks } from "../../../api/types.ts";
-import { dayKey, formatDay, parseDay, usd } from "../../../lib/format.ts";
+import { dayKey, formatDay, parseDay } from "../../../lib/format.ts";
+// What each model cost over time: a row per model, a column per day or week.
 import { heatColor } from "../../../lib/heat.ts";
 import { modelColor } from "../../../lib/providers.ts";
+import { amount } from "../metrics.ts";
+import type { Metric } from "../metrics.ts";
 import { planTowers } from "../towers.ts";
 import type { GroundLabel, Tower, TowerGrid } from "../towers.ts";
 import type { Plan } from "../world.ts";
@@ -13,11 +14,14 @@ const MOST_DAYS = 45; // longer periods get a column per week
 const ROW = 1.7;
 const DAY = 24 * 60 * 60 * 1000;
 
-export function planModels(data: Insights): Plan {
-  return planTowers(modelsGrid(data));
+export function planModels(data: Insights, metric: Metric = "cost"): Plan {
+  return planTowers(modelsGrid(data, metric), metric);
 }
 
-export function modelsGrid({ models, ranks }: Pick<Insights, "models" | "ranks">): TowerGrid {
+export function modelsGrid(
+  { models, ranks }: Pick<Insights, "models" | "ranks">,
+  metric: Metric = "cost",
+): TowerGrid {
   const rows = models
     .toSorted((a, b) => b.cost - a.cost)
     .slice(0, MOST_MODELS)
@@ -41,7 +45,7 @@ export function modelsGrid({ models, ranks }: Pick<Insights, "models" | "ranks">
   }
   const longest = Math.max(0, ...rows.map(({ model }) => model.length));
   return {
-    towers: rows.flatMap((model, row) => modelTowers(model, row, { time, column, ranks })),
+    towers: rows.flatMap((model, row) => modelTowers(model, row, metric, { time, column, ranks })),
     labels,
     width: (time.count - 1) * column,
     depth: (rows.length - 1) * ROW,
@@ -88,6 +92,7 @@ export function timeColumns(days: readonly string[]): Columns {
 function modelTowers(
   { model, provider, cost: total, days }: ModelUse,
   row: number,
+  metric: Metric,
   { time, column, ranks }: { time: Columns; column: number; ranks: Ranks },
 ): Tower[] {
   const costs = Array.from({ length: time.count }, () => 0);
@@ -106,8 +111,8 @@ function modelTowers(
       hover: {
         title: model,
         rows: [
-          { label: time.weekly ? `Week from ${day}` : day, value: usd(cost) },
-          { label: "Whole period", value: usd(total) },
+          { label: time.weekly ? `Week from ${day}` : day, value: amount(metric, cost) },
+          { label: "Whole period", value: amount(metric, total) },
         ],
       },
     };

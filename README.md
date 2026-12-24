@@ -22,7 +22,7 @@ The amounts are **estimates at pay-as-you-go API prices**. If you use a subscrip
 - **Token details:** cache reads and writes, uncached input, output, and how much caching saved you. The cost of the models' hidden thinking is shown separately.
 - **Breakdown by model, month or session.** The session list shows each session's project, models, active time and cost, and can be sorted by any of its numbers.
 - **Insights:** a forecast for this month, cost by project, cost per 100 calls for each model, a calendar of the past year, the hours you work, and records such as your busiest day.
-- **3D views:** your year as a skyline, your work week as towers, your models on a timeline and a map, and your projects as a galaxy with sessions in orbit.
+- **13 interactive 3D views** with a shared Cost, Tokens, Calls and Reasoning switch. Explore projects, models, individual sessions and a replay of your activity.
 - **History that lasts:** usage stays saved after an agent deletes its old logs. Claude Code does that after 30 days by default.
 - **Quick updates:** each launch reads only what is new. **Rescan** does the same while the app is open.
 
@@ -64,7 +64,20 @@ The forecast assumes that each remaining day of the month costs what that weekda
 
 ![Work week: one tower per weekday and hour](docs/3d-week.png)
 
-Drag to turn, scroll to zoom, and hover for details. The timeline shows your 12 most expensive models, and the map leaves out models with fewer than 20 calls.
+Choose a view from the menu or use the arrows. Drag to turn, scroll to zoom, and hover for details. The app remembers the view and metric. **Reasoning** counts recorded reasoning tokens, which are already part of output. **Calls** includes unpriced calls. The skyline always uses the past year. Other views follow the selected period.
+
+| View | What to look for |
+| --- | --- |
+| Thinking vs Writing | Compare the top 12 models by size. Color and percentages split output into reasoning and written tokens. |
+| Project x Model Network | Follow the thickest connections or hover a node for its breakdown. Beyond ten projects or models, the smaller ones share an Other node. |
+| Token Mountains | Compare the ridges of the top ten models by day or week. |
+| Session DNA | Pick a session and follow its calls in order. Hover for time, context, reasoning, written tokens and estimated cost. Session numbers are local to the period. |
+| Parallel Agents | Overlapping sessions use separate lanes. Each bar covers consecutive five-minute blocks with activity. Short periods make individual runs easier to see. |
+| Cache Solar System | Planet size ranks the top 12 models. Colored arcs show cached input (reads and writes), fresh input, written tokens and reasoning. |
+| Model Evolution | Follow the changing thickness of the top ten models' bands over time. |
+| Activity Replay | Press Play, drag the time slider or change speed. At 1x, the first through last calls play in one minute. Use Calls to include every event. |
+
+The model timeline shows the top 12 by the selected metric. On the model map the metric changes sphere size, while axes stay fixed to context, output and cost per 100 calls. Models with fewer than 20 calls are omitted. Unpriced models appear at the base in non-cost modes.
 
 ## Install
 

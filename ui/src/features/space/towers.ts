@@ -4,8 +4,9 @@ import { Box3, BoxGeometry, Group, Vector3 } from "three";
 
 import type { Hover } from "../../components/HoverBox.tsx";
 import type { LegendEntry } from "../../components/Legend.tsx";
-import { usd } from "../../lib/format.ts";
 import { heatColor, heatLegend, heatLevel, heatLimits } from "../../lib/heat.ts";
+import { compact } from "./metrics.ts";
+import type { Metric } from "./metrics.ts";
 import { TEXT, makeCopies, makeLabel } from "./shapes.ts";
 import type { Plan, World } from "./world.ts";
 
@@ -46,11 +47,11 @@ export interface TowerGrid {
 
 const GROUND = 0.08; // days without a cost stay visible as flat tiles
 
-export function planTowers(grid: TowerGrid): Plan {
+export function planTowers(grid: TowerGrid, metric: Metric = "cost"): Plan {
   const limits = heatLimits(grid.towers.map((tower) => tower.cost));
   return {
-    legend: grid.legend ?? heatLegend(limits),
-    build: () => buildTowers(grid, (cost) => heatColor(heatLevel(cost, limits))),
+    legend: grid.legend ?? heatLegend(limits, (v) => compact(metric, v)),
+    build: () => buildTowers(grid, metric, (cost) => heatColor(heatLevel(cost, limits))),
   };
 }
 
@@ -59,7 +60,7 @@ export function towerHeight(cost: number, highest: number, top: number): number 
   return GROUND + (highest > 0 ? cost / highest : 0) * top;
 }
 
-function buildTowers(grid: TowerGrid, colorOf: (cost: number) => string): World {
+function buildTowers(grid: TowerGrid, metric: Metric, colorOf: (cost: number) => string): World {
   const { width, depth, top, footprint } = grid;
   const peak = grid.towers.reduce<Tower | undefined>(
     (best, tower) => (best && best.cost >= tower.cost ? best : tower),
@@ -86,7 +87,9 @@ function buildTowers(grid: TowerGrid, colorOf: (cost: number) => string): World 
   if (peak && highest > 0) {
     const y = towerHeight(highest, highest, top) + top * 0.1;
     const options = { height: top * 0.11, color: TEXT };
-    root.add(makeLabel(usd(highest), [peak.x - width / 2, y, peak.z - depth / 2], options));
+    root.add(
+      makeLabel(compact(metric, highest), [peak.x - width / 2, y, peak.z - depth / 2], options),
+    );
   }
   return {
     root,

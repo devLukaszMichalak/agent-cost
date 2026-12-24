@@ -25,7 +25,8 @@ export interface World {
   /** Names that may cover each other, most important first. */
   names?: readonly Sprite[];
   /** Moves things. Called for every frame. */
-  tick?: (now: number) => void;
+  interactive?: boolean;
+  tick?: (now: number) => void | boolean;
 }
 
 /** A view worked out from the data, but not drawn yet. */

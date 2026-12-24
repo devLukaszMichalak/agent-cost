@@ -35,13 +35,16 @@ export function heatColor(level: number): string {
 }
 
 /** A legend entry per level. */
-export function heatLegend([low, middle, high]: Limits): { label: string; color: string }[] {
+export function heatLegend(
+  [low, middle, high]: Limits,
+  format = usdShort,
+): { label: string; color: string }[] {
   const labels = [
     "None",
-    `Under ${usdShort(low)}`,
-    `${usdShort(low)} to ${usdShort(middle)}`,
-    `${usdShort(middle)} to ${usdShort(high)}`,
-    `${usdShort(high)} and up`,
+    `Under ${format(low)}`,
+    `${format(low)} to ${format(middle)}`,
+    `${format(middle)} to ${format(high)}`,
+    `${format(high)} and up`,
   ];
   return labels.map((label, level) => ({ label, color: heatColor(level) }));
 }

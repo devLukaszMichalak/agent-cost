@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { Insights } from "../../api/types.ts";
+import type { Insights, SpaceData } from "../../api/types.ts";
 import { periodById } from "../../lib/periods.ts";
 import { makeInsights, makeModelUse } from "../../test/data.ts";
 import { SpaceTab } from "./SpaceTab.tsx";
@@ -14,7 +14,8 @@ const stage = vi.hoisted(() => ({
 }));
 const getInsights = vi.hoisted(() => vi.fn<() => Promise<Insights>>());
 
-vi.mock("../../api/client.ts", () => ({ getInsights }));
+const getSpace = vi.hoisted(() => vi.fn<() => Promise<SpaceData>>());
+vi.mock("../../api/client.ts", () => ({ getInsights, getSpace }));
 // jsdom cannot draw, so this stands in for the real stage.
 vi.mock("./Stage.ts", () => ({
   Stage: class {
@@ -66,7 +67,10 @@ test("draws the year first and remembers another choice", async () => {
   await vi.waitFor(() => expect(stage.shown.at(-1)?.view).toContain("year"));
   expect(document.body.textContent).toContain("Drag to turn");
 
-  press("Project galaxy");
+  const picker = document.querySelector("select");
+  if (!picker) throw new Error("Missing picker");
+  picker.value = "galaxy";
+  picker.dispatchEvent(new Event("change", { bubbles: true }));
   await vi.waitFor(() => expect(stage.shown.at(-1)?.view).toContain("galaxy"));
   expect(document.body.textContent).toContain("Claude Code session");
   expect(localStorage.getItem("scene")).toBe("galaxy");
@@ -105,4 +109,44 @@ test("works without 3D graphics", async () => {
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain("3D graphics are not available on this computer"),
   );
+});
+
+test("switches metrics, sessions and replay controls without reloading the same calls", async () => {
+  localStorage.setItem("scene", "dna");
+  getSpace.mockResolvedValue({
+    projects: ["p"],
+    models: ["opus"],
+    sessions: [
+      ["claude", 0],
+      ["claude", 0],
+    ],
+    events: [
+      [1000, 0, 0, 1, 1, 1, 1, 3, 2],
+      [2000, 1, 0, null, 0, 0, 0, 0, 0],
+    ],
+  });
+  await open(makeInsights());
+  await vi.waitFor(() => expect(stage.shown.at(-1)?.view).toContain("dna"));
+  press("Calls");
+  const picker = () => document.querySelector<HTMLSelectElement>('select[aria-label="Session"]');
+  await vi.waitFor(() => expect(picker()?.options).toHaveLength(2));
+  const input = picker();
+  if (!input) throw new Error("Missing session selector");
+  input.value = "1";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() =>
+    expect(stage.shown.at(-1)?.world.pick[0]?.hovers[0]?.rows).toContainEqual({
+      label: "Cost",
+      value: "Unpriced",
+    }),
+  );
+  const view = document.querySelector<HTMLSelectElement>('select[aria-label="3D view"]');
+  if (!view) throw new Error("Missing view selector");
+  view.value = "replay";
+  view.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(stage.shown.at(-1)?.view).toContain("replay"));
+  press("Play");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Pause"));
+  expect(localStorage.getItem("spaceMetric")).toBe("calls");
+  expect(getSpace).toHaveBeenCalledTimes(1);
 });

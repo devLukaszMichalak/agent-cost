@@ -12,9 +12,11 @@ import {
 
 import type { Insights, Project, ProjectSession } from "../../../api/types.ts";
 import type { LegendEntry } from "../../../components/Legend.tsx";
-import { count, formatDay, usd } from "../../../lib/format.ts";
+import { count, formatDay } from "../../../lib/format.ts";
 import { heatColor } from "../../../lib/heat.ts";
 import { PROVIDER_COLORS, PROVIDER_IDS, PROVIDER_NAMES } from "../../../lib/providers.ts";
+import { amount, unit } from "../metrics.ts";
+import type { Metric } from "../metrics.ts";
 import { TEXT, makeCopies, makeLabel } from "../shapes.ts";
 import type { Item } from "../shapes.ts";
 import type { Plan, World } from "../world.ts";
@@ -38,12 +40,19 @@ export interface System extends Circle {
   rings: Ring[];
 }
 
-export function planGalaxy(data: Insights): Plan {
-  const systems = placeSystems(data.projects);
+export function planGalaxy(data: Insights, metric: Metric = "cost"): Plan {
+  const scale = metric === "cost" ? 1 : data.total / 1000;
+  const systems = placeSystems(
+    data.projects.map((p) => ({
+      ...p,
+      cost: p.cost / scale,
+      sessions: p.sessions.map((s) => ({ ...s, cost: s.cost / scale })),
+    })),
+  );
   const half = halfSize(systems);
   return {
     legend: galaxyLegend(data.projects),
-    build: () => buildGalaxy(systems, half),
+    build: () => buildGalaxy(systems, half, metric, scale),
     extent: half.x,
   };
 }
@@ -125,7 +134,12 @@ export function galaxyLegend(projects: readonly Project[]): LegendEntry[] {
   ];
 }
 
-function buildGalaxy(systems: readonly System[], half: { x: number; z: number }): World {
+function buildGalaxy(
+  systems: readonly System[],
+  half: { x: number; z: number },
+  metric: Metric,
+  scale: number,
+): World {
   const root = new Group();
   const ball = new SphereGeometry(1, 24, 16);
   const orbit = new LineBasicMaterial({ color: "#333333" });
@@ -136,7 +150,9 @@ function buildGalaxy(systems: readonly System[], half: { x: number; z: number })
       front: true,
     }),
   );
-  const built = systems.map((system, index) => buildSystem(system, index, ball, orbit));
+  const built = systems.map((system, index) =>
+    buildSystem(system, index, ball, orbit, metric, scale),
+  );
   root.add(...built.map((system) => system.group), ...names);
   const corner = new Vector3(half.x, 0.6, half.z);
   return {
@@ -156,6 +172,8 @@ function buildSystem(
   index: number,
   ball: SphereGeometry,
   orbit: LineBasicMaterial,
+  metric: Metric,
+  scale: number,
 ) {
   const middle = makeCopies(ball, [
     {
@@ -164,7 +182,7 @@ function buildSystem(
       hover: {
         title: project.name,
         rows: [
-          { label: "Cost", value: usd(project.cost) },
+          { label: unit(metric), value: amount(metric, project.cost * scale) },
           { label: "Sessions", value: count(project.sessions.length) },
         ],
       },
@@ -172,7 +190,7 @@ function buildSystem(
   ]);
   const sessions = makeCopies(
     ball,
-    rings.flatMap((ring) => ringItems(ring, project.name)),
+    rings.flatMap((ring) => ringItems(ring, project.name, metric, scale)),
   );
   const disc = new Group();
   disc.add(...rings.map((ring) => makeCircle(ring.radius, orbit)), sessions.mesh);
@@ -185,7 +203,12 @@ function buildSystem(
 }
 
 /** Spreads the sessions of a ring evenly. */
-function ringItems({ radius, sessions }: Ring, title: string): Item[] {
+function ringItems(
+  { radius, sessions }: Ring,
+  title: string,
+  metric: Metric,
+  scale: number,
+): Item[] {
   return sessions.map(({ provider, cost, day }, index) => {
     const angle = (index / sessions.length) * TURN + radius * 2.4;
     const color = PROVIDER_COLORS[provider];
@@ -195,7 +218,7 @@ function ringItems({ radius, sessions }: Ring, title: string): Item[] {
       hover: {
         title,
         rows: [
-          { label: PROVIDER_NAMES[provider], value: usd(cost), color },
+          { label: PROVIDER_NAMES[provider], value: amount(metric, cost * scale), color },
           { label: "Started", value: formatDay(day) },
         ],
       },

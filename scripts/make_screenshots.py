@@ -29,6 +29,7 @@ from agent_cost.reports.groups import History
 from agent_cost.reports.insights import find_insights
 from agent_cost.reports.period import Period
 from agent_cost.reports.sessions import list_sessions
+from agent_cost.reports.space import space_data
 from agent_cost.reports.summary import summarize
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,6 +67,19 @@ SHOTS = (
         clicks=('[data-value="session"]', '[title="Sort by started"]'),
     ),
     Shot("insights", 1200, 1690, tab="insights"),
+    *(
+        Shot(f"3d-{name}", 1200, 760, tab="3d", scene=name)
+        for name in (
+            "thinking",
+            "network",
+            "mountains",
+            "dna",
+            "parallel",
+            "cache",
+            "evolution",
+            "replay",
+        )
+    ),
     Shot("3d-year", 1200, 680, tab="3d", scene="year"),
     Shot("3d-week", 1200, 680, tab="3d", scene="week"),
     Shot("3d-models", 1200, 700, days=0, tab="3d", scene="models"),
@@ -80,6 +94,7 @@ const SUMMARIES = %(summaries)s, SESSIONS = %(sessions)s, INSIGHTS = %(insights)
 window.pywebview = { api: {
   get_summary: async (days, provider) => SUMMARIES[provider ?? ""],
   get_sessions: async () => SESSIONS,
+  get_space: async () => (%(space)s),
   get_insights: async () => INSIGHTS,
   get_status: async () => ({ scanning: false, done: 0, total: 0, error: null,
     last: { files: 0, records: 0, at: Date.now() / 1000 } }),
@@ -137,6 +152,7 @@ def build_page(built: Path, shot: Shot, db: Connection, history: History, now: d
         "settings": json.dumps(settings),
         "summaries": json.dumps(summaries),
         "sessions": json.dumps(list_sessions(db, history, period, shot.provider)),
+        "space": json.dumps(space_data(db, history.prices, period)) if shot.tab == "3d" else "null",
         "insights": json.dumps(find_insights(db, history, period)),
         "clicks": json.dumps([*clicks, *shot.clicks]),
     }

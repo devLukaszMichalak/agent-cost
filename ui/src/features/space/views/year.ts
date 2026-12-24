@@ -1,7 +1,8 @@
-// The past year as a skyline: a row per weekday, a column per week.
-
 import type { Calendar, Insights } from "../../../api/types.ts";
-import { WEEKDAYS, dayKey, formatDay, formatFullDay, parseDay, usd } from "../../../lib/format.ts";
+import { WEEKDAYS, dayKey, formatDay, formatFullDay, parseDay } from "../../../lib/format.ts";
+// The past year as a skyline: a row per weekday, a column per week.
+import { amount, unit } from "../metrics.ts";
+import type { Metric } from "../metrics.ts";
 import { planTowers } from "../towers.ts";
 import type { GroundLabel, Tower, TowerGrid } from "../towers.ts";
 import type { Plan } from "../world.ts";
@@ -10,11 +11,11 @@ const ROW = 1.5;
 const LEAST_WEEKS = 26;
 const DAY = 24 * 60 * 60 * 1000;
 
-export function planYear(data: Insights): Plan {
-  return planTowers(yearGrid(data.calendar));
+export function planYear(data: Insights, metric: Metric = "cost"): Plan {
+  return planTowers(yearGrid(data.calendar, metric), metric);
 }
 
-export function yearGrid(calendar: Calendar): TowerGrid {
+export function yearGrid(calendar: Calendar, metric: Metric = "cost"): TowerGrid {
   const towers: Tower[] = [];
   const labels: GroundLabel[] = [];
   const day = firstWeek(calendar);
@@ -29,7 +30,10 @@ export function yearGrid(calendar: Calendar): TowerGrid {
       const text = formatDay(key, { month: "short" });
       labels.push({ text, x: week + 0.5, z: 7 * ROW + 0.6, height: 1.3 });
     }
-    const hover = { title: formatFullDay(key), rows: [{ label: "Cost", value: usd(cost) }] };
+    const hover = {
+      title: formatFullDay(key),
+      rows: [{ label: unit(metric), value: amount(metric, cost) }],
+    };
     towers.push({ x: week, z: (index % 7) * ROW, cost, hover });
     day.setDate(day.getDate() + 1);
   }

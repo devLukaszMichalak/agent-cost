@@ -1,7 +1,8 @@
-// The work week: a row per weekday, a column per hour.
-
 import type { Insights } from "../../../api/types.ts";
-import { WEEKDAYS, hourName, percent, usd } from "../../../lib/format.ts";
+import { WEEKDAYS, hourName, percent } from "../../../lib/format.ts";
+// The work week: a row per weekday, a column per hour.
+import { amount, unit } from "../metrics.ts";
+import type { Metric } from "../metrics.ts";
 import { planTowers } from "../towers.ts";
 import type { GroundLabel, Tower, TowerGrid } from "../towers.ts";
 import type { Plan } from "../world.ts";
@@ -9,11 +10,14 @@ import type { Plan } from "../world.ts";
 const COLUMN = 1.15;
 const ROW = 1.5;
 
-export function planWeek(data: Insights): Plan {
-  return planTowers(weekGrid(data));
+export function planWeek(data: Insights, metric: Metric = "cost"): Plan {
+  return planTowers(weekGrid(data, metric), metric);
 }
 
-export function weekGrid({ hours, total }: Pick<Insights, "hours" | "total">): TowerGrid {
+export function weekGrid(
+  { hours, total }: Pick<Insights, "hours" | "total">,
+  metric: Metric = "cost",
+): TowerGrid {
   const towers: Tower[] = [];
   const labels: GroundLabel[] = [];
   for (const [row, weekday] of WEEKDAYS.entries()) {
@@ -22,8 +26,8 @@ export function weekGrid({ hours, total }: Pick<Insights, "hours" | "total">): T
       const hover = {
         title: `${weekday} · ${hourName(hour)}–${hourName(hour + 1)}`,
         rows: [
-          { label: "Cost", value: usd(cost) },
-          { label: "Share of cost", value: percent(total > 0 ? cost / total : 0) },
+          { label: unit(metric), value: amount(metric, cost) },
+          { label: "Share of total", value: percent(total > 0 ? cost / total : 0) },
         ],
       };
       towers.push({ x: hour * COLUMN, z: row * ROW, cost, hover });

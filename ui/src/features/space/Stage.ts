@@ -4,6 +4,7 @@ import {
   AmbientLight,
   Color,
   DirectionalLight,
+  InstancedMesh,
   Line,
   Mesh,
   PerspectiveCamera,
@@ -13,7 +14,7 @@ import {
   Vector2,
   WebGLRenderer,
 } from "three";
-import type { InstancedMesh, Vector3 } from "three";
+import type { Vector3 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 import { hideHover, showHover } from "../../components/HoverBox.tsx";
@@ -176,9 +177,8 @@ export class Stage {
     if (!world) return;
     this.#frame = requestAnimationFrame(this.#draw);
     this.#grow(world, now);
-    if (world.tick && !this.#calm && !this.#highlight) {
-      world.tick(now);
-      this.#changed = true;
+    if (world.tick && (world.interactive || (!this.#calm && !this.#highlight))) {
+      if (world.tick(now) !== false) this.#changed = true;
     }
     if (this.#controls.update()) this.#changed = true;
     if (!this.#changed) return; // nothing moved: leave the GPU alone
@@ -242,13 +242,13 @@ export class Stage {
 }
 
 /** Frees what a world keeps on the graphics card. */
-function disposeOf({ root, pick }: World): void {
+function disposeOf({ root }: World): void {
   root.traverse((object) => {
+    if (object instanceof InstancedMesh) object.dispose();
     if (object instanceof Sprite) object.material.map?.dispose();
     if (object instanceof Mesh || object instanceof Line || object instanceof Sprite) {
       object.geometry.dispose();
       for (const material of [object.material].flat()) material.dispose();
     }
   });
-  for (const { mesh } of pick) mesh.dispose();
 }

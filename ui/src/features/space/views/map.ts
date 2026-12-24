@@ -14,6 +14,8 @@ import type { Insights, ModelUse } from "../../../api/types.ts";
 import type { Hover } from "../../../components/HoverBox.tsx";
 import { count, tokens, usd, usdShort } from "../../../lib/format.ts";
 import { modelColor } from "../../../lib/providers.ts";
+import { amount, unit } from "../metrics.ts";
+import type { Metric } from "../metrics.ts";
 import { TEXT, makeColor, makeCopies, makeLabel } from "../shapes.ts";
 import type { Plan, World } from "../world.ts";
 
@@ -43,22 +45,29 @@ export interface ModelMap {
   ends: { context: number; rate: number; output: number };
 }
 
-export function planMap(data: Insights): Plan {
-  const layout = mapLayout(data);
+export function planMap(data: Insights, metric: Metric = "cost", original = data): Plan {
+  const layout = mapLayout(data, metric, original.models);
   return {
     legend: layout.balls.map(({ name, color }) => ({ label: name, color })),
     build: () => buildMap(layout),
   };
 }
 
-export function mapLayout({ models, ranks }: Pick<Insights, "models" | "ranks">): ModelMap {
+export function mapLayout(
+  { models, ranks }: Pick<Insights, "models" | "ranks">,
+  metric: Metric = "cost",
+  original = models,
+): ModelMap {
   const shown = models
     .filter((model) => model.calls >= LEAST_CALLS)
     .toSorted((a, b) => b.cost - a.cost);
+  const priced = (m: ModelUse) =>
+    original.find((o) => o.model === m.model && o.provider === m.provider);
+  const rate = (m: ModelUse) => costPer100Calls(priced(m) ?? { ...m, cost: 0 });
   const end = (value: (model: ModelUse) => number) => axisEnd(Math.max(...shown.map(value)));
   const ends = {
     context: end((model) => model.context),
-    rate: end(costPer100Calls),
+    rate: end(rate),
     output: end((model) => model.output),
   };
   const highest = shown[0]?.cost ?? 1;
@@ -66,12 +75,12 @@ export function mapLayout({ models, ranks }: Pick<Insights, "models" | "ranks">)
     name: model.model,
     position: [
       LEFT + (model.context / ends.context) * WIDTH,
-      (costPer100Calls(model) / ends.rate) * HEIGHT,
+      (rate(model) / ends.rate) * HEIGHT,
       LEFT + (model.output / ends.output) * WIDTH,
     ] as const,
     radius: Math.max(0.16, 1.25 * Math.cbrt(model.cost / highest)), // volume follows cost
     color: modelColor(ranks, model.model, model.provider),
-    hover: describe(model),
+    hover: describe(model, metric, priced(model)),
   }));
   return { balls, ends };
 }
@@ -88,15 +97,15 @@ function costPer100Calls({ cost, calls }: ModelUse): number {
   return (cost / calls) * 100;
 }
 
-function describe(model: ModelUse): Hover {
+function describe(model: ModelUse, metric: Metric, priced: ModelUse | undefined): Hover {
   return {
     title: model.model,
     rows: [
-      { label: "Cost per 100 calls", value: usd(costPer100Calls(model)) },
+      { label: "Cost per 100 calls", value: priced ? usd(costPer100Calls(priced)) : "Unpriced" },
       { label: "Context per call", value: `${tokens(Math.round(model.context))} tokens` },
       { label: "Output per call", value: `${tokens(Math.round(model.output))} tokens` },
       { label: "Calls", value: count(model.calls) },
-      { label: "Total cost", value: usd(model.cost) },
+      { label: unit(metric), value: amount(metric, model.cost) },
     ],
   };
 }

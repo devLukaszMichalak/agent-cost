@@ -1,63 +1,139 @@
-// The five views of the 3D tab.
-
 import type { Insights } from "../../api/types.ts";
+import type { Dataset } from "./metrics.ts";
+import { projectMetric, sum } from "./metrics.ts";
+import { composition } from "./views/composition.ts";
 import { planGalaxy } from "./views/galaxy.ts";
 import { LEAST_CALLS, planMap } from "./views/map.ts";
 import { planModels } from "./views/models.ts";
+import { network } from "./views/network.ts";
+import type { Playback } from "./views/network.ts";
+import { dna, parallel } from "./views/sessions.ts";
+import { terrain } from "./views/terrain.ts";
 import { planWeek } from "./views/week.ts";
 import { planYear } from "./views/year.ts";
 import type { Plan } from "./world.ts";
 
-export type SceneId = "year" | "week" | "models" | "map" | "galaxy";
-
-interface Scene {
-  id: SceneId;
-  label: string;
-  note: string;
-  plan: (data: Insights) => Plan;
-  /** Why there is nothing to draw, or null if there is something. */
-  emptyText: (data: Insights) => string | null;
-}
-
-const NO_USAGE = "No usage in this period";
-
-export const SCENES: readonly Scene[] = [
+export const SCENES = [
   {
     id: "year",
     label: "Year skyline",
-    note: "Every day of the past year. Taller means more expensive. The period buttons don't change this view.",
-    plan: planYear,
-    emptyText: (data) => (Object.keys(data.calendar.days).length > 0 ? null : NO_USAGE),
+    note: "Daily height over the past year, independent of the selected period.",
   },
-  {
-    id: "week",
-    label: "Work week",
-    note: "Cost by weekday and hour in the selected period. Taller means more expensive.",
-    plan: planWeek,
-    emptyText: (data) => (data.total > 0 ? null : NO_USAGE),
-  },
+  { id: "week", label: "Work week", note: "Height by weekday and local hour." },
   {
     id: "models",
     label: "Model timeline",
-    note: "What each model cost over time, newest model in front.",
-    plan: planModels,
-    emptyText: (data) => (data.models.length > 0 ? null : NO_USAGE),
+    note: "Top 12 models by height over time. Newest in front.",
   },
   {
     id: "map",
     label: "Model map",
-    note: "Each sphere is a model. Its volume shows its total cost.",
-    plan: planMap,
-    emptyText: (data) => {
-      if (data.models.some((model) => model.calls >= LEAST_CALLS)) return null;
-      return data.models.length > 0 ? `No model has ${LEAST_CALLS} calls in this period` : NO_USAGE;
-    },
+    note: "Volume shows the selected total. Axes show context, output and cost per 100 calls. Minimum 20 calls.",
   },
   {
     id: "galaxy",
     label: "Project galaxy",
-    note: "Each blue sphere is a project, and the spheres around it are its sessions. Volume shows cost.",
-    plan: planGalaxy,
-    emptyText: (data) => (data.projects.length > 0 ? null : NO_USAGE),
+    note: "Volume shows usage. Each project has its sessions in orbit.",
   },
-];
+  {
+    id: "thinking",
+    label: "Thinking vs Writing",
+    note: "Top 12 models by size. Color splits output into reasoning and written tokens.",
+  },
+  {
+    id: "network",
+    label: "Project × Model Network",
+    note: "Thicker links mean more usage. Hover a project or model for its connections.",
+  },
+  {
+    id: "mountains",
+    label: "Token Mountains",
+    note: "Each ridge tracks a model over time. Hover a peak for details. Top 10 models.",
+  },
+  {
+    id: "dna",
+    label: "Session DNA",
+    note: "One dot per call, in order. Size shows usage. Gray marks zero or unpriced calls.",
+  },
+  {
+    id: "parallel",
+    label: "Parallel Agents",
+    note: "Overlapping sessions occupy separate lanes. Bars group consecutive active five-minute blocks. Height shows usage.",
+  },
+  {
+    id: "cache",
+    label: "Cache Solar System",
+    note: "Top 12 models by planet size. Ring arcs show each token type’s share, including writes in cached input.",
+  },
+  {
+    id: "evolution",
+    label: "Model Evolution",
+    note: "Band thickness tracks usage over time for the top 10 models.",
+  },
+  {
+    id: "replay",
+    label: "Activity Replay",
+    note: "Calls travel from projects to models. Size shows usage. Choose Calls to replay every call.",
+  },
+] as const;
+export type SceneId = (typeof SCENES)[number]["id"];
+export function needsEvents(id: SceneId) {
+  return SCENES.findIndex((s) => s.id === id) >= 5;
+}
+export function makePlan(
+  id: SceneId,
+  base: Insights,
+  data: Dataset,
+  session: number,
+  clock: Playback,
+): Plan | string {
+  const { metric, calls } = data;
+  const empty =
+    metric === "reasoning"
+      ? "No reasoning tokens recorded in this period"
+      : "No usage in this period";
+  if (needsEvents(id) && !sum(calls, metric)) return empty;
+  if (needsEvents(id)) return detailed(id, data, session, clock);
+  return overview(id, base, data, empty);
+}
+function detailed(id: SceneId, data: Dataset, session: number, clock: Playback) {
+  switch (id) {
+    case "thinking":
+    case "cache":
+      return composition(data, id === "cache");
+    case "network":
+      return network(data);
+    case "replay":
+      return network(data, clock);
+    case "mountains":
+    case "evolution":
+      return terrain(data, id === "evolution");
+    case "parallel":
+      return parallel(data);
+    case "dna":
+      return dna(data, session);
+  }
+  throw new Error("Unknown detailed view");
+}
+function overview(id: SceneId, base: Insights, data: Dataset, empty: string) {
+  const { metric } = data;
+  const d = projectMetric(base, data);
+  switch (id) {
+    case "year":
+      return Object.keys(d.calendar.days).length ? planYear(d, metric) : empty;
+    case "week":
+      return d.total ? planWeek(d, metric) : empty;
+    case "models":
+      return d.models.length ? planModels(d, metric) : empty;
+    case "map":
+      return d.models.some((m) => m.calls >= LEAST_CALLS)
+        ? planMap(d, metric, base)
+        : d.models.length
+          ? "No model has 20 calls in this period"
+          : empty;
+    case "galaxy":
+      return d.projects.length ? planGalaxy(d, metric) : empty;
+    default:
+      return empty;
+  }
+}
