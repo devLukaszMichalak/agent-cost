@@ -13,6 +13,7 @@ from agent_cost.reports.groups import History
 from agent_cost.reports.insights import find_insights
 from agent_cost.reports.period import Period
 from agent_cost.reports.sessions import list_sessions
+from agent_cost.reports.space import SpaceData, space_data
 from agent_cost.reports.summary import summarize
 from agent_cost.reports.types import Insights, SessionUse, Status, Summary
 from agent_cost.scan import scan
@@ -65,6 +66,10 @@ class Api:
         with closing(store.connect()) as db:
             period = Period.choose(days, hourly, today)
             return find_insights(db, self._load_history(db), period)
+
+    def get_space(self, days: int, hourly: bool, today: bool) -> SpaceData:
+        with closing(store.connect()) as db:
+            return space_data(db, self._load_history(db).prices, Period.choose(days, hourly, today))
 
     def get_status(self) -> Status:
         return self._status

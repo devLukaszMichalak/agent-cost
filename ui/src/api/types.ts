@@ -167,3 +167,20 @@ export interface Status {
   last: { files: number; records: number; at: number } | null;
   error: string | null;
 }
+
+export interface SpaceData {
+  sessions: [provider: ProviderId, project: number][];
+  projects: string[];
+  models: string[];
+  events: [
+    ts: number,
+    session: number,
+    model: number,
+    cost: number | null,
+    input: number,
+    read: number,
+    write: number,
+    thinking: number,
+    written: number,
+  ][];
+}

@@ -1,7 +1,7 @@
 // Calls into the Python app (src/agent_cost/api.py). pywebview provides them on `window`.
 
 import type { Period } from "../lib/periods.ts";
-import type { Insights, ProviderId, SessionUse, Status, Summary } from "./types.ts";
+import type { Insights, ProviderId, SessionUse, SpaceData, Status, Summary } from "./types.ts";
 
 interface PythonApi {
   get_summary: (
@@ -17,6 +17,7 @@ interface PythonApi {
     today: boolean,
   ) => Promise<SessionUse[]>;
   get_insights: (days: number, hourly: boolean, today: boolean) => Promise<Insights>;
+  get_space: (days: number, hourly: boolean, today: boolean) => Promise<SpaceData>;
   get_status: () => Promise<Status>;
   rescan: () => Promise<void>;
   mark: (message: string) => Promise<void>;
@@ -80,4 +81,8 @@ export function listenToScans(onProgress: () => void, onDone: () => void): () =>
     delete window.onScanProgress;
     delete window.onScanDone;
   };
+}
+
+export async function getSpace(period: Period): Promise<SpaceData> {
+  return (await python()).get_space(period.days, period.hourly, period.today);
 }
