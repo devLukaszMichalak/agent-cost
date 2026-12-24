@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* `static` keeps every variable in the output: charts read them by name. */
+@theme static {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  --color-*: initial;
+  --color-black: #000;
+  --color-bg: #121212;
+  --color-surface: #191919;
+  --color-row-hover: #1b1b1b;
+  --color-row-selected: #222;
+  --color-pressed: #2c2c2c;
+  --color-raised: #222;
+  --color-raised-line: #333;
+  --color-line: #2a2a2a;
+  --color-grid: #262626;
+  --color-text: #efefef;
+  --color-muted: #9c9c9c;
+  --color-faint: #6e6e6e;
+
+  --color-claude: #e76624;
+  --color-codex: #e8e8e8;
+  --color-antigravity: #9887ef;
+  --color-cursor: #00a888;
+
+  --color-type-input: #8a8a8a;
+  --color-type-read: #4a4a4a;
+  --color-type-write: #b8b8b8;
+  --color-type-output: #efefef;
+
+  /* All agents together, low to high. Blue, because no agent uses it. */
+  --color-heat-0: #1d1d1d;
+  --color-heat-1: #0e3d7e;
+  --color-heat-2: #1b64be;
+  --color-heat-3: #519ced;
+  --color-heat-4: #b6d5f8;
+
+  --breakpoint-wide: 1041px;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-bg text-text font-sans text-sm/[1.45];
+  }
+}

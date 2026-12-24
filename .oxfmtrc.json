@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "sortImports": {},
+  "sortTailwindcss": {},
+  "ignorePatterns": [
+    "dist",
+    "package-lock.json",
+    "/src",
+    "/tests",
+    "/scripts",
+    "/docs",
+    "*.md",
+    "*.toml",
+    "uv.lock"
+  ]
+}

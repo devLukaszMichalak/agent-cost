@@ -1,0 +1,87 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "jsx-a11y", "promise", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "rules": {
+    "complexity": ["error", 12],
+    "max-lines": ["error", { "max": 300 }],
+    "max-lines-per-function": [
+      "error",
+      { "max": 80, "skipBlankLines": true, "skipComments": true }
+    ],
+    "eqeqeq": "error",
+    "no-param-reassign": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-imports": "error",
+    "import/no-cycle": "error",
+    "import/no-default-export": "error",
+    "unicorn/consistent-function-scoping": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }]
+  },
+  "overrides": [
+    { "files": ["*.config.ts"], "rules": { "import/no-default-export": "off" } },
+    { "files": ["*.test.ts", "*.test.tsx"], "rules": { "max-lines-per-function": "off" } },
+    {
+      "files": ["ui/src/lib/**", "ui/src/api/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/components/*", "**/features/**"],
+                "message": "lib/ and api/ are the lowest layers."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["ui/src/components/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/features/**"],
+                "message": "Shared components must not depend on a tab."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["ui/src/features/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../overview/*",
+                  "../insights/*",
+                  "../space/*",
+                  "../../*/overview/*",
+                  "../../*/insights/*",
+                  "../../*/space/*"
+                ],
+                "message": "Tabs must not depend on each other. Move shared code to lib/ or components/."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": ["dist", "node_modules", ".venv"]
+}

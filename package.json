@@ -1,19 +1,37 @@
 {
   "name": "agent-cost",
   "private": true,
+  "description": "The Agent Cost window's page. `npm run build` bundles ui/ into dist/, which the app loads.",
   "license": "MIT",
-  "description": "The Agent Cost window's page. `npm run build` bundles ui/ into dist/, which app.py loads.",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "typecheck": "tsc",
+    "lint": "oxlint --type-aware --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
   },
   "dependencies": {
+    "@solidjs/web": "^2.0.6",
     "echarts": "^6.1.0",
+    "solid-js": "^2.0.6",
     "three": "^0.188.0"
   },
   "devDependencies": {
-    "vite": "^8.4.4"
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "jsdom": "^31.3.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }
