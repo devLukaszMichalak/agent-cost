@@ -66,19 +66,24 @@ $("breakdownMode").onclick = e => {
 $("rescan").onclick = () => window.pywebview.api.rescan();
 $("clearFilter").onclick = () => { state.provider = null; load(); };
 
+let latest = 0;  // a slower reply to an earlier click must not replace a newer one
 async function load() {
+  const request = ++latest;
   const t0 = performance.now();
   const today = state.period === "today", days = today ? 1 : parseInt(state.period), hourly = state.period.endsWith("h");
   if (state.view !== "overview") {
     const view = state.view;
-    state.insights = await window.pywebview.api.get_insights(days, hourly, today);
+    const insights = await window.pywebview.api.get_insights(days, hourly, today);
     if (view === "3d") space ??= await import("./space.js");
-    if (view !== state.view) return;  // switched tabs meanwhile
+    if (request !== latest) return;
+    state.insights = insights;
     view === "3d" ? space.render(state.insights) : renderInsights(state.insights);
     window.pywebview.api.mark(`${view} period=${state.period}: ${(performance.now() - t0).toFixed(0)}ms`);
     return;
   }
-  state.data = await window.pywebview.api.get_summary(days, state.provider, null, hourly, today);
+  const data = await window.pywebview.api.get_summary(days, state.provider, null, hourly, today);
+  if (request !== latest) return;
+  state.data = data;
   if (state.model && !state.data.models.some(m => m.model === state.model)) state.model = null;
   const t1 = performance.now();
   render();
